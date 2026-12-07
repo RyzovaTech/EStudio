@@ -1,0 +1,9 @@
+# E1A — actual source ownership
+
+Founder direction: Estudio must contain the actual upstream source trees, as Mosaic does, not merely links, downloaded CI dependencies, Git submodule pointers, or installed binaries. E1A imports ordinary tracked source blobs under apps/kicad, apps/freecad, apps/ngspice and apps/platformio. Preserve upstream license/notice files, binary assets, file modes and symlink contents. Expand pinned recursive gitlinks as ordinary source trees and record each original commit/tree. Block unresolved LFS pointers rather than silently storing placeholders.
+
+Unlike Mosaic's SHA-1 repository, Estudio uses SHA-256 object IDs; the source roots are SHA-1. Exact subtree IDs cannot be equal across hash formats. The import instead verifies each upstream blob ID, byte SHA-256, executable/symlink mode and target blob ID, then verifies the staged tree with no upstream network dependency. The original commit and tree IDs are recorded separately. Do not claim identical Git tree hashes across formats.
+
+The dedicated import workflow uses a clean exact Estudio commit and pinned upstream tags; it never executes upstream application/build code. A fast-forward-only push publishes the resulting ordinary source tree to the dedicated private branch. The gate fails if a pin, blob, license root, gitlink expansion or LFS check fails. A successful importer commit and independent fresh checkout verification are required before E1A is considered complete. No engine code changes or public distribution.
+
+After successful import, adapt E1 builds to use vendored sources (preserve pinned origin evidence). External package dependencies and any external assets remain separate; a normal clone containing all tracked code does not imply an offline build. Full license and redistribution audit still required, particularly GPL/LGPL and third-party assets. No mandatory subscription. No public release or merge without founder approval.
