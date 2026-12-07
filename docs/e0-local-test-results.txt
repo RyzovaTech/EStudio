@@ -1,0 +1,20 @@
+test_current (test_core.RevisionTests.test_current) ... ok
+test_cycle (test_core.RevisionTests.test_cycle) ... ok
+test_idempotent (test_core.RevisionTests.test_idempotent) ... ok
+test_invalid_revisions (test_core.RevisionTests.test_invalid_revisions) ... ok
+test_missing_and_empty_release (test_core.RevisionTests.test_missing_and_empty_release) ... ok
+test_missing_inputs (test_core.RevisionTests.test_missing_inputs) ... ok
+test_owner_conflict (test_core.RevisionTests.test_owner_conflict) ... ok
+test_recover (test_core.RevisionTests.test_recover) ... ok
+test_revision_conflict (test_core.RevisionTests.test_revision_conflict) ... ok
+test_self_cycle (test_core.RevisionTests.test_self_cycle) ... ok
+test_stale_input_rejected (test_core.RevisionTests.test_stale_input_rejected) ... ok
+test_transitive_staleness (test_core.RevisionTests.test_transitive_staleness) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.003s
+
+OK
+Initial revision blockers: ()
+After board revision: ('stale: enclosure', 'stale: package')
+No external engines executed. No fabrication readiness claim.
