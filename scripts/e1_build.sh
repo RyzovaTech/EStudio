@@ -32,9 +32,20 @@ case "$engine" in
     cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
     cmake --build "$out/build" --parallel 2
     cmake --install "$out/build"
-    exe="$(find "$out/install" -type f -name kicad-cli -print -quit)"
-    test -n "$exe"
-    "$exe" version
+    # The private install prefix is outside the system dynamic loader cache.
+    # Run the freshly installed binary with only its own library directory
+    # added to the loader's search path, without modifying the host ld cache.
+    exe="$out/install/bin/kicad-cli"
+    libdir="$out/install/lib"
+    test -x "$exe"
+    test -r "$libdir/libkicommon.so.10.0.8"
+    env LD_LIBRARY_PATH="$libdir" ldd "$exe" | tee "$out/kicad-runtime-libraries.txt"
+    if grep -F 'not found' "$out/kicad-runtime-libraries.txt"; then
+      echo "Unresolved KiCad runtime dependencies"; exit 1
+    fi
+    grep -F "=> $libdir/libkicommon.so.10.0.8" "$out/kicad-runtime-libraries.txt"
+    env LD_LIBRARY_PATH="$libdir" "$exe" version | tee "$out/kicad-version.txt"
+    grep -E '(^|[^0-9])10\.0\.8([^0-9]|$)' "$out/kicad-version.txt"
     ;;
   freecad)
     # The pinned FreeCAD release uses Pixi 0.82.1 and its own locked Conda
