@@ -19,3 +19,6 @@ Manual local execution (Linux): python3 scripts/e1_source.py ENGINE /tmp/estudio
 
 ## State at implementation
 Exact release candidates selected; canonical checkout, build jobs, and legal review pending until verified by evidence. Native shell remains E2.
+
+## FreeCAD build-environment correction
+First FreeCAD run (47780552770, job 146498205345) verified the pinned commit and inventory (15 notice files, 2657 candidate assets, 5 gitlinks), but Ubuntu 26.04 apt build-dep returned exit 100: Unable to find a source package for freecad. The pinned upstream's pixi.toml, pixi.lock and .github/workflows/sub_buildPixi.yml specify Pixi 0.82.1 and release configure/build/install tasks. Use the exact upstream-pinned setup action, locked environment and these tasks, retaining source pin, GUI binary check and installed CLI smoke. Record dependency inventory and lockfile hashes. No source code patch, skipped build, or binary substitution. This correction is pending actual CI validation.

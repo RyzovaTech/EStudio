@@ -51,6 +51,14 @@ jobs:
           ENGINE: ${{ matrix.engine }}
         run: |
           python3 scripts/e1_source.py "$ENGINE" "$RUNNER_TEMP/upstream-$ENGINE" "$RUNNER_TEMP/evidence/$ENGINE.json"
+      - name: Set up FreeCAD's pinned Pixi environment
+        if: matrix.engine == 'freecad'
+        uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e
+        with:
+          pixi-version: v0.82.1
+          working-directory: ${{ runner.temp }}/upstream-freecad
+          locked: true
+          cache: false
       - name: Independent source build and runtime smoke
         env:
           ENGINE: ${{ matrix.engine }}
@@ -66,5 +74,6 @@ jobs:
             ${{ runner.temp }}/evidence/build/*.log
             ${{ runner.temp }}/evidence/build/*.txt
             ${{ runner.temp }}/evidence/build/*.tsv
+            ${{ runner.temp }}/evidence/build/*.json
           if-no-files-found: warn
           retention-days: 14

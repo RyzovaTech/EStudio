@@ -14,25 +14,37 @@ cat /etc/os-release
 # Never persist the private Estudio checkout token into upstream jobs.
 # Debian build dependencies require source package indexes.
 case "$engine" in
-  kicad|freecad)
+  kicad)
     sudo sed -i -E 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
     sudo apt-get update
     sudo apt-get install -y cmake ninja-build build-essential
-    sudo apt-get build-dep -y "$engine"
+    sudo apt-get build-dep -y kicad
     git -C "$src" submodule update --init --recursive
     git -C "$src" submodule status --recursive > "$out/submodules.txt"
     cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
     cmake --build "$out/build" --parallel 2
     cmake --install "$out/build"
-    if [[ "$engine" == kicad ]]; then
-      exe="$(find "$out/install" -type f -name kicad-cli -print -quit)"
-      test -n "$exe"
-      "$exe" version
-    else
-      exe="$(find "$out/install" -type f \( -name FreeCAD -o -name freecad -o -name FreeCADCmd -o -name freecadcmd \) -print -quit)"
-      test -n "$exe"
-      QT_QPA_PLATFORM=offscreen timeout 60 "$exe" --version
-    fi
+    exe="$(find "$out/install" -type f -name kicad-cli -print -quit)"
+    test -n "$exe"
+    "$exe" version
+    ;;
+  freecad)
+    # The pinned FreeCAD release uses Pixi 0.82.1 and its own locked Conda
+    # environment. Ubuntu 26.04 has no FreeCAD source package.
+    (
+      cd "$src"
+      pixi --version
+      sha256sum pixi.toml pixi.lock > "$out/pixi-inputs.txt"
+      pixi list --json > "$out/pixi-packages.json"
+      export CMAKE_BUILD_PARALLEL_LEVEL=2
+      pixi run --locked configure-release
+      git submodule status --recursive > "$out/submodules.txt"
+      pixi run --locked build-release
+      pixi run --locked install-release
+      test -x build/release/bin/FreeCAD
+      pixi run --locked FreeCADCmd --version
+      sha256sum --check "$out/pixi-inputs.txt"
+    )
     ;;
   ngspice)
     sudo apt-get update
