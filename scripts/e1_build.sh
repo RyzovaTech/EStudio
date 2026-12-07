@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Independent Linux source builds. Dependencies are distribution-resolved;
+# record actual versions. No firmware flashing or fabrication dispatch.
+set -euo pipefail
+engine="$1"
+src="$(realpath "$2")"
+out="$(realpath -m "$3")"
+mkdir -p "$out"
+exec > >(tee "$out/build.log") 2>&1
+echo "Engine: $engine"
+git -C "$src" rev-parse HEAD
+uname -a
+cat /etc/os-release
+# Never persist the private Estudio checkout token into upstream jobs.
+# Debian build dependencies require source package indexes.
+case "$engine" in
+  kicad|freecad)
+    sudo sed -i -E 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+    sudo apt-get update
+    sudo apt-get install -y cmake ninja-build build-essential
+    sudo apt-get build-dep -y "$engine"
+    git -C "$src" submodule update --init --recursive
+    git -C "$src" submodule status --recursive > "$out/submodules.txt"
+    cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
+    cmake --build "$out/build" --parallel 2
+    cmake --install "$out/build"
+    if [[ "$engine" == kicad ]]; then
+      exe="$(find "$out/install" -type f -name kicad-cli -print -quit)"
+      test -n "$exe"
+      "$exe" version
+    else
+      exe="$(find "$out/install" -type f \( -name FreeCAD -o -name freecad -o -name FreeCADCmd -o -name freecadcmd \) -print -quit)"
+      test -n "$exe"
+      QT_QPA_PLATFORM=offscreen timeout 60 "$exe" --version
+    fi
+    ;;
+  ngspice)
+    sudo apt-get update
+    sudo apt-get install -y build-essential autoconf automake libtool bison flex libreadline-dev
+    (cd "$src"; ./autogen.sh)
+    mkdir -p "$out/build"
+    (cd "$out/build"; "$src/configure" --without-x --disable-debug --prefix="$out/install"; make -j2; make install)
+    "$out/install/bin/ngspice" --version
+    cat > "$out/divider.cir" <<'EOF'
+E1 resistor divider smoke
+V1 in 0 10
+R1 in mid 1k
+R2 mid 0 1k
+.control
+op
+print v(mid)
+quit
+.endc
+.end
+EOF
+    "$out/install/bin/ngspice" -b "$out/divider.cir" | tee "$out/simulation.txt"
+    python3 - "$out/simulation.txt" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+m = re.search(r"v\(mid\)\s*=\s*([+\-0-9.eE]+)", s)
+assert m and abs(float(m.group(1))-5.0)<1e-6, "divider result missing/wrong"
+print("Actual ngspice resistor divider: 5 V")
+PY
+    ;;
+  platformio)
+    python3 -m venv "$out/venv"
+    "$out/venv/bin/python" -m pip install build
+    "$out/venv/bin/python" -m build --wheel --outdir "$out/wheels" "$src"
+    "$out/venv/bin/python" -m pip install "$out"/wheels/*.whl
+    PLATFORMIO_CORE_DIR="$out/pio-home" "$out/venv/bin/pio" --version
+    "$out/venv/bin/python" -m pip freeze > "$out/python-dependencies.txt"
+    ;;
+  *) exit 2 ;;
+esac
+dpkg-query -W -f='${Package}\t${Version}\n' > "$out/system-packages.tsv"
+echo "Independent source build and basic runtime smoke passed: $engine"
