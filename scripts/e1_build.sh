@@ -20,9 +20,14 @@ case "$engine" in
     sudo apt-get update
     sudo apt-get install -y cmake ninja-build build-essential
     sudo apt-get build-dep -y kicad
-    # KiCad 10 requires SPNAV on Linux; distro build-dep omits it.
-    sudo apt-get install -y libspnav-dev libwxgtk-webview3.2-dev
-    dpkg-query -W libspnav-dev libwxgtk-webview3.2-dev
+    # KiCad 10 requires additional Linux components absent from distro build-dep.
+    sudo apt-get install -y libspnav-dev libwxgtk-webview3.2-dev libpoppler-glib-dev
+    dpkg-query -W libspnav-dev libwxgtk-webview3.2-dev libpoppler-glib-dev
+    # The upstream FindPoppler module treats Glib as optional, but printing.cpp
+    # actually requires its headers and library. Fail before compilation if absent.
+    pkg-config --print-errors --exists poppler-glib
+    pkg-config --modversion poppler-glib
+    test -r /usr/include/poppler/glib/poppler.h
     wx-config --toolkit=gtk3 --libs gl,aui,adv,html,core,net,base,propgrid,xml,stc,richtext,webview
     cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
     cmake --build "$out/build" --parallel 2
