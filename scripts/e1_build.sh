@@ -19,6 +19,9 @@ case "$engine" in
     sudo apt-get update
     sudo apt-get install -y cmake ninja-build build-essential
     sudo apt-get build-dep -y kicad
+    # KiCad 10 requires SPNAV on Linux; distro build-dep omits it.
+    sudo apt-get install -y libspnav-dev
+    dpkg-query -W libspnav-dev
     git -C "$src" submodule update --init --recursive
     git -C "$src" submodule status --recursive > "$out/submodules.txt"
     cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
