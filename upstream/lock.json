@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "selection": "Stable release candidates; not yet qualified. No source tree bundled.",
+  "engines": [
+    {
+      "id": "kicad",
+      "version": "10.0.8",
+      "url": "https://gitlab.com/kicad/code/kicad.git",
+      "tag": "10.0.8",
+      "commit": "e432beac2668303194ba2040274f9e5efe773fc0",
+      "license": "LICENSE",
+      "note": "Official GitLab tag prefix matches GitHub source mirror full commit. Verify canonical checkout."
+    },
+    {
+      "id": "freecad",
+      "version": "26.3",
+      "url": "https://github.com/FreeCAD/FreeCAD.git",
+      "tag": "26.3",
+      "commit": "bdfd04f951df2520c80ef7229a83e37b1d89d4a2",
+      "license": "LICENSE",
+      "note": "Official stable tag resolved by GitHub API."
+    },
+    {
+      "id": "ngspice",
+      "version": "47",
+      "url": "https://git.code.sf.net/p/ngspice/ngspice",
+      "tag": "ngspice-47",
+      "commit": "a80f6e3e95d51534905b1f23410a951802666656",
+      "license": "COPYING",
+      "note": "Official SourceForge tag prefix matches mirror full commit. Verify canonical checkout."
+    },
+    {
+      "id": "platformio",
+      "version": "6.2.0",
+      "url": "https://github.com/platformio/platformio-core.git",
+      "tag": "v6.2.0",
+      "commit": "9999a438566310060f78b4ee483e9b06182a208d",
+      "license": "LICENSE",
+      "note": "Official stable tag resolved by GitHub API."
+    }
+  ]
+}
