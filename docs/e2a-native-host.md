@@ -1,0 +1,9 @@
+# E2A — native editor host qualification
+
+E1 merged at 8d8276337867a9ed8bcf840c304d622b8e97e30a9aa77621db228d355b355819. Exact E1 head ba5e1e08f65ed66a1bfe4e856233442c1503c394b87715dd838fa847166cc21d run 47818764616 passed all four independent source builds, plus both E0 regressions. Full licensing and reproducible toolchain review are still open.
+
+E2A is an actual native X11 host experiment, not a replacement CAD engine or a launcher. A Tk notebook provides host-owned native child regions; the actual wxWidgets KiCad PCB editor and Qt FreeCAD editor processes are launched from freshly compiled vendored sources. The host verifies process ancestry, a unique visible document window, native parent identity, geometry before/after resize and clean WM_DELETE_WINDOW exit. The fixture files are copied from vendored upstream examples, never personal projects. Forced cleanup on a failed proof applies only to disposable test processes. Evidence includes native editor output and JSON window identity/geometry/exit results.
+
+Linux Xvfb without a window manager is the first test environment. One engine per CI job bounds build resource use. The host accepts multiple session specs, but simultaneous independent state and tab switching are not yet qualified. No claims of production embedding, safe user-document closure, clipboard/IME, save/open/create transactions, actual edit persistence, cross-engine linking or Wayland/Windows/macOS support. First-run dialogs, Qt OpenGL, window ownership and runtime paths are potential blockers; fail visibly, never substitute fake editor windows or skip tests.
+
+E2B follows green E2A: both real editors in the same process-host workspace session, prove independent native document edits and save/reopen; then qualify focus, clipboard, modal handling, dirty-state safe close, error recovery and platform integration. E2 is not complete until those gates pass. No public release.
