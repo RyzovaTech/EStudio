@@ -1,0 +1,70 @@
+name: E1 independent upstream builds
+on:
+  push:
+    branches: [engineering/e1-upstream-qualification]
+    paths: ['upstream/**', 'scripts/e1_*', '.github/workflows/e1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-build:
+    name: E1 ${{ matrix.engine }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [kicad, freecad, ngspice, platformio]
+    steps:
+      - name: Checkout exact event commit with matching Git object format
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Supply credentials only to fetch; never persist them in the repo.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if ! git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_TOKEN auth
+          actual="$(git rev-parse FETCH_HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Fetched commit does not match event commit"; exit 1
+          fi
+          git checkout --detach "$actual"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
+      - name: Verify pinned upstream and inventory
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          python3 scripts/e1_source.py "$ENGINE" "$RUNNER_TEMP/upstream-$ENGINE" "$RUNNER_TEMP/evidence/$ENGINE.json"
+      - name: Independent source build and runtime smoke
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          bash scripts/e1_build.sh "$ENGINE" "$RUNNER_TEMP/upstream-$ENGINE" "$RUNNER_TEMP/evidence/build"
+      - name: Preserve available evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e1-${{ matrix.engine }}-evidence
+          path: |
+            ${{ runner.temp }}/evidence/*.json
+            ${{ runner.temp }}/evidence/build/*.log
+            ${{ runner.temp }}/evidence/build/*.txt
+            ${{ runner.temp }}/evidence/build/*.tsv
+          if-no-files-found: warn
+          retention-days: 14
