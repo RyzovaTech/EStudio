@@ -1,8 +1,8 @@
 name: E1 independent upstream builds
 on:
   push:
-    branches: [engineering/e1-upstream-qualification]
-    paths: ['upstream/**', 'scripts/e1_*', '.github/workflows/e1.yml']
+    branches: [engineering/e1-upstream-qualification, main]
+    paths: ['apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh', '.github/workflows/e1.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,11 +46,11 @@ jobs:
           git checkout --detach "$actual"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse --show-object-format
-      - name: Verify pinned upstream and inventory
+      - name: Verify committed source and materialize isolated build tree
         env:
           ENGINE: ${{ matrix.engine }}
         run: |
-          python3 scripts/e1_source.py "$ENGINE" "$RUNNER_TEMP/upstream-$ENGINE" "$RUNNER_TEMP/evidence/$ENGINE.json"
+          python3 scripts/e1b_prepare.py "$ENGINE" "$RUNNER_TEMP/upstream-$ENGINE" "$RUNNER_TEMP/evidence/build/source-provenance.json"
       - name: Set up FreeCAD's pinned Pixi environment
         if: matrix.engine == 'freecad'
         uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e

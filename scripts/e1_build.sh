@@ -8,7 +8,8 @@ out="$(realpath -m "$3")"
 mkdir -p "$out"
 exec > >(tee "$out/build.log") 2>&1
 echo "Engine: $engine"
-git -C "$src" rev-parse HEAD
+test -f "$out/source-provenance.json"
+cat "$out/source-provenance.json"
 uname -a
 cat /etc/os-release
 # Never persist the private Estudio checkout token into upstream jobs.
@@ -20,10 +21,9 @@ case "$engine" in
     sudo apt-get install -y cmake ninja-build build-essential
     sudo apt-get build-dep -y kicad
     # KiCad 10 requires SPNAV on Linux; distro build-dep omits it.
-    sudo apt-get install -y libspnav-dev
-    dpkg-query -W libspnav-dev
-    git -C "$src" submodule update --init --recursive
-    git -C "$src" submodule status --recursive > "$out/submodules.txt"
+    sudo apt-get install -y libspnav-dev libwxgtk-webview3.2-dev
+    dpkg-query -W libspnav-dev libwxgtk-webview3.2-dev
+    wx-config --toolkit=gtk3 --libs gl,aui,adv,html,core,net,base,propgrid,xml,stc,richtext,webview
     cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
     cmake --build "$out/build" --parallel 2
     cmake --install "$out/build"
@@ -40,8 +40,9 @@ case "$engine" in
       sha256sum pixi.toml pixi.lock > "$out/pixi-inputs.txt"
       pixi list --json > "$out/pixi-packages.json"
       export CMAKE_BUILD_PARALLEL_LEVEL=2
-      pixi run --locked configure-release
-      git submodule status --recursive > "$out/submodules.txt"
+      # The vendored tree already contains the recursively pinned submodules.
+      # Use the exact upstream preset without its git-submodule initialize task.
+      CFLAGS="" CXXFLAGS="" DEBUG_CFLAGS="" DEBUG_CXXFLAGS="" pixi run --locked cmake --preset conda-linux-release
       pixi run --locked build-release
       pixi run --locked install-release
       test -x build/release/bin/FreeCAD
