@@ -213,10 +213,13 @@ def main():
     p.add_argument("--spec", type=Path, required=True)
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--disposable-proof", action="store_true", required=True)
+    p.add_argument("--require-joint", action="store_true")
     args = p.parse_args()
     specs = json.loads(args.spec.read_text())
     if not specs or len({s["name"] for s in specs}) != len(specs):
         raise ValueError("unique fixture sessions required")
+    if args.require_joint and {s["name"] for s in specs} != {"KiCad PCB","FreeCAD"}:
+        raise RuntimeError("joint proof requires both real engine fixtures")
     args.evidence.mkdir(parents=True,exist_ok=True)
     root = tk.Tk()
     root.title("Estudio — Native Engine Workspace (E2A qualification)")
@@ -227,6 +230,30 @@ def main():
     d = display.Display()
     sessions = [Session(notebook,d,s,args.evidence) for s in specs]
     results = []
+    switches = []
+    def check_joint(active):
+        active_snapshot = active.snapshot()
+        if not re.search(active.spec["title_pattern"],active.current_title(),re.I):
+            raise RuntimeError("active native document identity changed")
+        peers = []
+        for peer in sessions:
+            if peer is active:
+                continue
+            if peer.process is None or peer.process.poll() is not None or peer.window is None:
+                raise RuntimeError("peer editor is not alive")
+            if peer.window.id == active.window.id or peer.pid == active.pid:
+                raise RuntimeError("sessions do not have independent native identity")
+            if not belongs(peer.pid,peer.process.pid):
+                raise RuntimeError("peer process ownership changed")
+            if peer.window.query_tree().parent.id != peer.frame.winfo_id():
+                raise RuntimeError("peer window escaped its workspace tab")
+            if not re.search(peer.spec["title_pattern"],peer.current_title(),re.I):
+                raise RuntimeError("peer native document identity changed")
+            if peer.window.get_attributes().map_state == X.IsViewable:
+                raise RuntimeError("inactive editor remains visible")
+            peers.append({"engine":peer.spec["name"],"pid":peer.pid,"window":peer.window.id,
+                          "title":peer.current_title(),"alive":True,"hidden":True})
+        switches.append({"active":active_snapshot,"peers":peers})
     try:
         for s in sessions:
             notebook.select(s.frame)
@@ -241,6 +268,16 @@ def main():
             root.update()
             s.resize()
             results.append({"initial":s.snapshot()})
+        if args.require_joint:
+            # Verify both independent processes throughout repeated real tab switches.
+            for _ in range(3):
+                for s in sessions:
+                    notebook.select(s.frame)
+                    root.update()
+                    s.resize()
+                    root.update()
+                    check_joint(s)
+            print("Joint proof: both real editors alive through six tab switches",flush=True)
         for i,s in enumerate(sessions):
             notebook.select(s.frame)
             root.geometry("960x680")
@@ -268,10 +305,18 @@ def main():
                 raise RuntimeError(f"nonzero editor close: {s.process.returncode}")
             s.window = None
             results[i]["close_exit_code"] = 0
+            if args.require_joint:
+                for peer in sessions[i+1:]:
+                    notebook.select(peer.frame)
+                    root.update()
+                    peer.resize()
+                    results[i]["surviving_peer"] = peer.snapshot()
+                    if not re.search(peer.spec["title_pattern"],peer.current_title(),re.I):
+                        raise RuntimeError("peer document changed after independent close")
         (args.evidence/"native-host-proof.json").write_text(json.dumps({
-            "scope":"real X11 editor hosting, resize and clean fixture process close only",
-            "sessions":results},indent=2)+"\n")
-        print("E2A native editor host proof passed",flush=True)
+            "scope":"joint X11 hosting, independent document identity, tab switching and close" if args.require_joint else "real X11 editor hosting, resize and clean fixture process close only",
+            "sessions":results,"joint_switches":switches},indent=2)+"\n")
+        print("E2B joint native workspace proof passed" if args.require_joint else "E2A native editor host proof passed",flush=True)
     finally:
         for s in sessions:
             s.dispose_fixture()
