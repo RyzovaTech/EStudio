@@ -239,11 +239,21 @@ def main():
         marker="Estudio_"+uuid.uuid4().hex[:12]
         board_hash=digest(board)
         before=digest(fc)
-        label_cmd="App.ActiveDocument.Label = "+repr(marker)+"; App.ActiveDocument.recompute(); App.ActiveDocument.save()"
+        # App.Document.save writes bytes but does not clear Gui::Document's
+        # modified flag. Use the real GUI document save, which does both.
+        # The vendored example is a disposable copy; explicitly authorize its
+        # format upgrade in this isolated test profile only.
+        label_cmd=("App.ParamGet('User parameter:BaseApp/Preferences/Document').SetBool('DisableVersionCheckOnSave',True); "
+                   "App.ActiveDocument.Label = "+repr(marker)+
+                   "; App.ActiveDocument.recompute(); assert Gui.activeDocument().save()")
         console(f,root,probe,label_cmd)
         wait(root,lambda:digest(fc)!=before and fc_label(fc,marker)
-             and read_probe(probe).get("label")==marker,45,"FreeCAD native save with marker")
-        proof["E2C_freecad_edit"]={"label":marker,"before_sha256":before,"saved_sha256":digest(fc)}
+             and read_probe(probe).get("label")==marker
+             and not f.current_title().lstrip().startswith("*")
+             and not read_probe(probe).get("modal"),45,"FreeCAD GUI save with marker and clean state")
+        print("FreeCAD native GUI save verified: persisted label and cleared dirty state",flush=True)
+        proof["E2C_freecad_edit"]={"label":marker,"before_sha256":before,"saved_sha256":digest(fc),
+                                 "clean_gui_title":f.current_title()}
         proof["E2D_freecad_clipboard"]={"command_sha256":hashlib.sha256(label_cmd.encode()).hexdigest(),"native_focus":read_probe(probe).get("focus")}
         if digest(board)!=board_hash or k.process.poll() is not None:
             raise RuntimeError("FreeCAD edit changed PCB or killed peer")
@@ -290,7 +300,18 @@ def main():
         if digest(fc)!=saved_hash or digest(board)!=saved_board:
             raise RuntimeError("invalid file changed saved documents")
         proof["E2E_invalid_open"]=read_probe(witness)
+        # A native restore/view operation can mark the disposable model dirty.
+        # Never silently discard it or clear the flag ourselves. If needed,
+        # explicitly save through the same verified GUI API before normal close.
+        if f.current_title().lstrip().startswith("*"):
+            console(f,root,probe,"App.ParamGet('User parameter:BaseApp/Preferences/Document').SetBool('DisableVersionCheckOnSave',True); assert Gui.activeDocument().save()")
+            wait(root,lambda:not f.current_title().lstrip().startswith("*")
+                 and not read_probe(probe).get("modal") and fc_label(fc,marker),
+                 45,"recovered native GUI clean save")
+            proof["final_fixture_save"]={"before":saved_hash,"after":digest(fc)}
         close(f,root)
+        if digest(board)!=saved_board or not fc_label(fc,marker):
+            raise RuntimeError("final close did not preserve native documents")
         focus(k,root)
         close(k,root)
         proof["clean_close_both"]=True
