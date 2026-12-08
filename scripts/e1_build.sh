@@ -29,8 +29,20 @@ case "$engine" in
     pkg-config --modversion poppler-glib
     test -r /usr/include/poppler/glib/poppler.h
     wx-config --toolkit=gtk3 --libs gl,aui,adv,html,core,net,base,propgrid,xml,stc,richtext,webview
-    cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install"
+    launcher=()
+    if [[ -n "${ESTUDIO_CCACHE_DIR:-}" ]]; then
+      sudo apt-get install -y ccache
+      export CCACHE_DIR="$ESTUDIO_CCACHE_DIR" CCACHE_COMPILERCHECK=content CCACHE_MAXSIZE=1500M
+      unset CCACHE_SLOPPINESS
+      mkdir -p "$CCACHE_DIR"
+      ccache --zero-stats
+      launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+    fi
+    cmake -S "$src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/install" "${launcher[@]}"
     cmake --build "$out/build" --parallel 2
+    if [[ -n "${ESTUDIO_CCACHE_DIR:-}" ]]; then
+      ccache --show-stats | tee "$out/compiler-cache.txt"
+    fi
     cmake --install "$out/build"
     # The private install prefix is outside the system dynamic loader cache.
     # Run the freshly installed binary with only its own library directory
@@ -58,8 +70,19 @@ case "$engine" in
       export CMAKE_BUILD_PARALLEL_LEVEL=2
       # The vendored tree already contains the recursively pinned submodules.
       # Use the exact upstream preset without its git-submodule initialize task.
-      CFLAGS="" CXXFLAGS="" DEBUG_CFLAGS="" DEBUG_CXXFLAGS="" pixi run --locked cmake --preset conda-linux-release
+      launcher=()
+      if [[ -n "${ESTUDIO_CCACHE_DIR:-}" ]]; then
+        export CCACHE_DIR="$ESTUDIO_CCACHE_DIR" CCACHE_COMPILERCHECK=content CCACHE_MAXSIZE=1500M
+        unset CCACHE_SLOPPINESS
+        mkdir -p "$CCACHE_DIR"
+        pixi run --locked ccache --zero-stats
+        launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+      fi
+      CFLAGS="" CXXFLAGS="" DEBUG_CFLAGS="" DEBUG_CXXFLAGS="" pixi run --locked cmake --preset conda-linux-release "${launcher[@]}"
       pixi run --locked build-release
+      if [[ -n "${ESTUDIO_CCACHE_DIR:-}" ]]; then
+        pixi run --locked ccache --show-stats | tee "$out/compiler-cache.txt"
+      fi
       pixi run --locked install-release
       test -x build/release/bin/FreeCAD
       pixi run --locked FreeCADCmd --version

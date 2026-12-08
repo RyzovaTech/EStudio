@@ -1,0 +1,9 @@
+# E2 CI acceleration — quality-preserving compiler reuse
+
+E2A exact head cff6f2cca1eb81a160d0be9e6454f9a6df09038b599992b23f22bd16337cbf9e passed both native editor jobs (47970387690) and both E0 checks; merged at 3c91afbe6cdf2386254233ee1e134bb3d1089e5af6e27f4d818ba6a8eb790268.
+
+Founder asks to reduce hours spent on repeated builds without reducing quality. This change introduces optional ccache compiler launchers for KiCad and FreeCAD in E2 qualification. The original E1 workflow remains uncached by default. FreeCAD's existing locked Pixi environment already includes ccache. E2's cache is scoped to engine, repository source tree, preparation/build recipe, OS/architecture and runner image identity. Compiler contents and normal ccache input checks remain enabled; no sloppiness options, no restore from unrelated keys. Cache size capped at 1.5 GB per engine. Save after successful source build even if a later GUI test fails. Main branch can seed caches for subsequent engineering branches, subject to GitHub cache scope, quota and eviction. A cache miss is a full source build. No binaries downloaded from an alternative upstream distribution.
+
+Each run still verifies all vendored blobs, materializes clean source, configures, builds/links/installs, resolves runtime dependencies, executes real editor hosting/resize/close and records evidence. Compiler hit/miss statistics are collected. Cold builds may be slower; benefit requires a measured warm run. A full installation/binary cache is deliberately not used because its runtime environment and provenance need further qualification. The full release gate must still include a fresh uncached build. This is an acceleration experiment, not a measured speed claim.
+
+Next E2B: simultaneous native editor sessions, independent state and tab switch proofs. E2C save/reopen and transactional tests follow. No production release or automatic quality waiver.

@@ -1,7 +1,7 @@
 name: E2A native editor hosting
 on:
   push:
-    branches: [engineering/e2-native-workspace]
+    branches: [main, "engineering/e2-*"]
     paths: ['estudio/native_host.py', 'scripts/e2a_fixture.py', '.github/workflows/e2a.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
   workflow_dispatch:
 permissions:
@@ -59,11 +59,35 @@ jobs:
           working-directory: ${{ runner.temp }}/upstream-freecad
           locked: true
           cache: false
+      - name: Derive compiler cache scope from verified source and build recipe
+        id: cache-scope
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD:apps/$ENGINE")"
+          recipe="$(sha256sum scripts/e1_build.sh scripts/e1b_prepare.py | sha256sum | cut -d' ' -f1)"
+          image="$(printf '%s' "${ImageOS:-ubuntu26}-${ImageVersion:-unknown}" | sha256sum | cut -d' ' -f1)"
+          echo "key=e2-ccache-v1-$ENGINE-${{ runner.os }}-${{ runner.arch }}-$tree-$recipe-$image" >> "$GITHUB_OUTPUT"
+          echo "ESTUDIO_CCACHE_DIR=$RUNNER_TEMP/estudio-ccache" >> "$GITHUB_ENV"
+      - name: Restore verified-input compiler cache
+        id: compiler-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.cache-scope.outputs.key }}
       - name: Independent source build and runtime smoke
+        id: native-build
         env:
           ENGINE: ${{ matrix.engine }}
         run: |
           bash scripts/e1_build.sh "$ENGINE" "$RUNNER_TEMP/upstream-$ENGINE" "$RUNNER_TEMP/evidence/build"
+      - name: Save compiler cache after successful source build
+        if: steps.native-build.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.cache-scope.outputs.key }}
       - name: Install isolated X11 host prerequisites
         run: |
           sudo apt-get update
