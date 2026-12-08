@@ -2,7 +2,7 @@ name: E2B joint native workspace
 on:
   push:
     branches: ['engineering/e2b-*']
-    paths: ['estudio/native_host.py', 'scripts/e2a_fixture.py', '.github/workflows/e2b.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
+    paths: ['estudio/native_host.py', 'estudio/e2cde_proof.py', 'scripts/e2a_fixture.py', '.github/workflows/e2b.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -104,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y python3-tk python3-xlib xvfb xauth libgl1-mesa-dri xdotool x11-utils
+          sudo apt-get install -y python3-tk python3-xlib xvfb xauth libgl1-mesa-dri xdotool x11-utils xclip
           mkdir -p "$RUNNER_TEMP/joint/kicad" "$RUNNER_TEMP/joint/freecad"
           python3 scripts/e2a_fixture.py kicad "$RUNNER_TEMP/upstream-kicad" "$RUNNER_TEMP/evidence/build" "$RUNNER_TEMP/joint/kicad/e2a-fixture"
           python3 scripts/e2a_fixture.py freecad "$RUNNER_TEMP/upstream-freecad" "$RUNNER_TEMP/evidence/freecad/build" "$RUNNER_TEMP/joint/freecad/e2a-fixture"
@@ -112,6 +112,16 @@ jobs:
       - name: Prove simultaneous real native editor hosting
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" /usr/bin/python3 estudio/native_host.py --spec "$RUNNER_TEMP/joint/spec.json" --evidence "$RUNNER_TEMP/evidence/host" --disposable-proof --require-joint
+      - name: Prepare fresh fixtures for native document acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cde/kicad" "$RUNNER_TEMP/cde/freecad"
+          python3 scripts/e2a_fixture.py kicad "$RUNNER_TEMP/upstream-kicad" "$RUNNER_TEMP/evidence/build" "$RUNNER_TEMP/cde/kicad/e2a-fixture"
+          python3 scripts/e2a_fixture.py freecad "$RUNNER_TEMP/upstream-freecad" "$RUNNER_TEMP/evidence/freecad/build" "$RUNNER_TEMP/cde/freecad/e2a-fixture"
+          python3 -c 'import json,sys,pathlib; r=pathlib.Path(sys.argv[1]); (r/"spec.json").write_text(json.dumps([s for e in ("kicad","freecad") for s in json.loads((r/e/"e2a-fixture/spec.json").read_text())]))' "$RUNNER_TEMP/cde"
+      - name: Prove E2C-E2E native edit, clipboard and saved-state recovery
+        run: |
+          xvfb-run -a -s "-screen 0 1440x900x24" /usr/bin/python3 estudio/e2cde_proof.py --spec "$RUNNER_TEMP/cde/spec.json" --evidence "$RUNNER_TEMP/evidence/cde"
       - name: Preserve source build and joint host evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -127,5 +137,6 @@ jobs:
             ${{ runner.temp }}/evidence/freecad/build/*.json
             ${{ runner.temp }}/evidence/freecad/build/*.tsv
             ${{ runner.temp }}/evidence/host/
+            ${{ runner.temp }}/evidence/cde/
           if-no-files-found: warn
           retention-days: 14
