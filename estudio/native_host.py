@@ -5,6 +5,8 @@ or web imitation. No production sandbox, Wayland/Windows/macOS support or
 native document transaction guarantee is implied.
 """
 import argparse
+import hashlib
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -123,6 +125,53 @@ class Session:
         return {"engine":self.spec["name"], "pid":self.pid, "window":w.id,
                 "parent":parent, "title":self.title, "size":list(size)}
 
+    def current_title(self):
+        n = self.window.get_full_property(self.d.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
+        if n is not None and isinstance(n.value, bytes):
+            return n.value.decode("utf-8","replace")
+        title = self.window.get_wm_name() or ""
+        return title.decode("utf-8","replace") if isinstance(title, bytes) else str(title)
+
+    def save_fixture_if_dirty(self, root):
+        path = self.spec.get("save_fixture")
+        if not path:
+            return None
+        path = Path(path).resolve()
+        if path.parent != self.evidence.parent.parent / "e2a-fixture":
+            # Fixture is explicitly specified by our disposable proof generator.
+            # Require the actual working fixture filename, not an arbitrary path.
+            if path.name != "EngineBlock.FCStd" or path.parent.name != "e2a-fixture":
+                raise RuntimeError("unexpected fixture save path")
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        if not self.current_title().lstrip().startswith("*"):
+            return {"dirty":False,"sha256":before}
+        self.window.set_input_focus(X.RevertToParent, X.CurrentTime)
+        self.d.sync()
+        subprocess.run(["xdotool","key","--clearmodifiers","ctrl+s"],check=True,timeout=10)
+        def saved():
+            if self.process.poll() is not None:
+                raise RuntimeError("editor exited during save")
+            if self.current_title().lstrip().startswith("*"):
+                return False
+            return hashlib.sha256(path.read_bytes()).hexdigest() != before
+        wait(root,saved,45,"native FreeCAD fixture save")
+        with zipfile.ZipFile(path) as z:
+            if "Document.xml" not in z.namelist() or z.testzip() is not None:
+                raise RuntimeError("saved FCStd failed native container integrity")
+        print("Native FreeCAD fixture saved; dirty title cleared and bytes changed",flush=True)
+        return {"dirty":True,"before":before,"after":hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    def diagnostics(self):
+        try:
+            r = subprocess.run(["xwininfo","-root","-tree"],capture_output=True,text=True,timeout=10)
+            (self.evidence/(self.spec["name"]+"-windows.txt")).write_text(r.stdout+r.stderr)
+            print("X11 window tree:",r.stdout[-16000:],flush=True)
+            if self.log:
+                self.log.flush()
+                print("Engine output:",Path(self.log.name).read_text(errors="replace")[-10000:],flush=True)
+        except Exception as exc:
+            print("Diagnostic collection failed:",exc,flush=True)
+
     def close_request(self):
         if self.window is None or self.process.poll() is not None:
             return
@@ -187,6 +236,7 @@ def main():
                 wait(root,s.attach,120,f"{s.spec['name']} editor window")
             except Exception:
                 print("Candidate windows:",[(w.id,t,p) for w,t,p in s.candidates()],flush=True)
+                s.diagnostics()
                 raise
             root.update()
             s.resize()
@@ -205,8 +255,15 @@ def main():
         for i,s in enumerate(sessions):
             notebook.select(s.frame)
             root.update()
-            s.close_request()
-            wait(root,lambda:s.process.poll() is not None,45,f"{s.spec['name']} clean close")
+            try:
+                saved = s.save_fixture_if_dirty(root)
+                if saved is not None:
+                    results[i]["fixture_save"] = saved
+                s.close_request()
+                wait(root,lambda:s.process.poll() is not None,45,f"{s.spec['name']} clean close")
+            except Exception:
+                s.diagnostics()
+                raise
             if s.process.returncode != 0:
                 raise RuntimeError(f"nonzero editor close: {s.process.returncode}")
             s.window = None

@@ -67,7 +67,7 @@ jobs:
       - name: Install isolated X11 host prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk python3-xlib xvfb xauth libgl1-mesa-dri
+          sudo apt-get install -y python3-tk python3-xlib xvfb xauth libgl1-mesa-dri xdotool x11-utils
       - name: Host real compiled editor on native child surface
         env:
           ENGINE: ${{ matrix.engine }}
@@ -87,5 +87,6 @@ jobs:
             ${{ runner.temp }}/evidence/build/*.json
             ${{ runner.temp }}/evidence/host/*.json
             ${{ runner.temp }}/evidence/host/*.log
+            ${{ runner.temp }}/evidence/host/*.txt
           if-no-files-found: warn
           retention-days: 14
