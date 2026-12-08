@@ -129,15 +129,20 @@ def freecad_boot(spec, fixture, probe):
         "'objects':[o.Name for o in a.Objects] if a else [], "
         "'focus':w.objectName() if w else '', 'console_visible':bool(c and c.isVisible()), "
         "'modal':q.windowTitle() if q else '', "
-        "'clipboard':QtWidgets.QApplication.clipboard().text()[:512]}\n"
+        "'clipboard':QtWidgets.QApplication.clipboard().text()[:4096]}\n"
         "        target="+repr(str(probe))+"\n"
         "        with open(target+'.tmp','w') as f: json.dump(data,f)\n"
         "        os.replace(target+'.tmp',target)\n"
         "    except Exception as e: App.Console.PrintError(str(e)+'\\n')\n"
         "def show_console():\n"
         "    c=Gui.getMainWindow().findChild(QtWidgets.QPlainTextEdit,'Python console')\n"
-        "    if c and not c.isVisible(): Gui.runCommand('Std_PythonView',0)\n"
-        "    if c: c.setFocus()\n"
+        "    if c:\n"
+        "        dock=c.parentWidget()\n"
+        "        while dock and not isinstance(dock,QtWidgets.QDockWidget): dock=dock.parentWidget()\n"
+        "        if not dock: raise RuntimeError('native Python console dock unavailable')\n"
+        "        dock.setFloating(False)\n"
+        "        if not dock.isVisible(): dock.toggleViewAction().trigger()\n"
+        "        dock.raise_(); c.show(); c.setFocus()\n"
         "QtCore.QTimer.singleShot(1500,show_console)\n"
         "estudio_probe_timer=QtCore.QTimer(Gui.getMainWindow())\n"
         "estudio_probe_timer.timeout.connect(observe)\n"
@@ -162,6 +167,8 @@ def console(s, root, probe, command):
         subprocess.run(["xdotool","mousemove","--window",str(s.window.id),
             str(g.width//2),str(g.height-60),"click","1"],check=True,timeout=10)
     wait(root,lambda:read_probe(probe).get("focus")=="Python console",15,"FreeCAD console focus")
+    if len(command)>4096:
+        raise RuntimeError("test console command exceeds observer bound")
     clipboard_set(command)
     wait(root,lambda:read_probe(probe).get("clipboard")==command,10,"native Qt clipboard receipt")
     keys("ctrl+v","Return")
