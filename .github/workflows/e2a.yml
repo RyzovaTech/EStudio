@@ -1,7 +1,7 @@
 name: E2A native editor hosting
 on:
   push:
-    branches: [main, "engineering/e2-*"]
+    branches: [main, "engineering/e2-*", "!engineering/e2b-*"]
     paths: ['estudio/native_host.py', 'scripts/e2a_fixture.py', '.github/workflows/e2a.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
   workflow_dispatch:
 permissions:
