@@ -125,6 +125,40 @@ class Session:
         return {"engine":self.spec["name"], "pid":self.pid, "window":w.id,
                 "parent":parent, "title":self.title, "size":list(size)}
 
+    def owns_focus(self):
+        """The selected native window or one of its actual X11 descendants."""
+        w = self.d.get_input_focus().focus
+        seen = set()
+        while hasattr(w, "id") and w.id not in seen:
+            if self.window is not None and w.id == self.window.id:
+                return True
+            seen.add(w.id)
+            try:
+                w = w.query_tree().parent
+            except error.XError:
+                return False
+        return False
+
+    def activate(self, root):
+        """Transfer keyboard focus after the host tab has actually mapped.
+
+        Xvfb has no window manager to perform this handoff automatically.
+        Native applications still receive normal keyboard and pointer events.
+        """
+        self.frame.master.select(self.frame)
+        root.update()
+        self.resize()
+        wait(root, lambda: self.window.get_attributes().map_state == X.IsViewable,
+             10, "selected native editor mapped")
+        self.snapshot()
+        if not belongs(self.pid, self.process.pid):
+            raise RuntimeError("native editor ownership changed")
+        if not self.owns_focus():
+            self.window.set_input_focus(X.RevertToParent, X.CurrentTime)
+            self.d.sync()
+        wait(root, self.owns_focus, 10, "native host focus handoff")
+        print(f"Activated {self.spec['name']} focus={self.d.get_input_focus().focus}", flush=True)
+
     def current_title(self):
         n = self.window.get_full_property(self.d.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
         if n is not None and isinstance(n.value, bytes):

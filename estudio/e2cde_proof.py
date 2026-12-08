@@ -61,29 +61,16 @@ def clipboard_read():
 
 
 def focus(s, root, click=False):
-    s.frame.master.select(s.frame)
-    root.update()
-    s.resize()
+    s.activate(root)
     if click:
         g=s.window.get_geometry()
         subprocess.run(["xdotool","mousemove","--window",str(s.window.id),
             str(g.width//2),str(g.height//2),"click","1"],check=True,timeout=10)
-    else:
-        s.window.set_input_focus(X.RevertToParent,X.CurrentTime)
-        s.d.sync()
     root.update()
-    def focused():
-        w=s.d.get_input_focus().focus
-        if not hasattr(w,"id"):
-            return False
-        seen=set()
-        while w.id not in seen:
-            if w.id == s.window.id:
-                return True
-            seen.add(w.id)
-            w=w.query_tree().parent
-        return False
-    wait(root,focused,10,"focus belongs to selected editor")
+    # Keep the acceptance gate after the actual pointer interaction; do not
+    # force focus a second time to conceal an unintended focus transfer.
+    wait(root,s.owns_focus,10,"focus belongs to selected editor after input")
+    print(f"Native focus verified: {s.spec['name']} window={s.window.id}",flush=True)
 
 
 def launch(s, root):
