@@ -1,0 +1,9 @@
+# E3A — durable local revision bridge
+
+This is the first independent E3 implementation, branched from merged E2B. E2C–E2E PR #7 qualification is still a separate gate. E3A does not modify native host code or vendored engines.
+
+The trusted local coordinator stores bounded typed artifact bytes, immutable revision history, exact input revisions and persistent staged transfers in one SQLite database per project. SQLite WAL with FULL synchronous and BEGIN IMMEDIATE gives one atomic commit boundary for revision and acknowledgement. Stage is read-only with respect to native working files and publishes no revision; the caller must explicitly approve the exact receipt. Approval rechecks source dependencies and target revision, rejects stale or cyclic inputs, and returns the same revision on replay. Cancellation leaves no published revision. The receipt is a content-binding checksum, not an authentication credential; user approval UI and process isolation are not implemented. Test failure injection verifies rollback; real power-loss qualification is not claimed.
+
+The normal E0 unittest workflow runs new E3A tests without compiling the native engines. Includes exact vendored PCB bytes as an opaque artifact, transaction replay, restart, rollback, concurrent writers, stale inputs, bounds and project isolation. No native parsing or validation is inferred.
+
+E3B remaining: trusted path import/export with symlink/race protections, bounded versioned transport and real native adapter acknowledgements; actual engine-produced artifact transfer, durable file publication and crash tests. E4 actual board-to-enclosure STEP integration follows. Database is for trusted local storage; staged/cancelled bytes remain in DB, no retention/secure-delete policy yet. No arbitrary untrusted database support, network filesystem qualification, production security or release. No final licensing decision made.
