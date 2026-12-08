@@ -35,14 +35,22 @@ def board_items(p):
     return len(re.findall(r"(?m)^\s*\((?:footprint|segment|via|zone|gr_line|gr_arc|gr_text)\s", text))
 
 
-def fc_label(p, expected):
+def fc_object_label(p, name, expected):
     with zipfile.ZipFile(p) as z:
         if z.testzip() is not None:
             raise RuntimeError("invalid native FreeCAD file")
         doc = ET.fromstring(z.read("Document.xml"))
-        labels = [v.get("value") for prop in doc.findall(".//Property[@name='Label']")
+        objects = [o for o in doc.findall("./ObjectData/Object") if o.get("name")==name]
+        if len(objects)!=1:
+            return False
+        labels = [v.get("value") for prop in objects[0].findall("./Properties/Property[@name='Label']")
                   for v in prop.findall("String")]
-        return expected in labels
+        return labels == [expected]
+
+
+def live_object(probe, path, name, expected):
+    state = read_probe(probe)
+    return state.get("document")==str(path) and state.get("object_labels",{}).get(name)==expected
 
 
 def keys(*seq):
@@ -114,6 +122,7 @@ def freecad_boot(spec, fixture, probe):
         "        a=App.ActiveDocument\n"
         "        data={'document':a.FileName if a else '', 'label':a.Label if a else '', "
         "'objects':[o.Name for o in a.Objects] if a else [], "
+        "'object_labels':{o.Name:o.Label for o in a.Objects} if a else {}, "
         "'focus':w.objectName() if w else '', 'console_visible':bool(c and c.isVisible()), "
         "'modal':q.windowTitle() if q else '', "
         "'clipboard':QtWidgets.QApplication.clipboard().text()[:4096]}\n"
@@ -237,6 +246,14 @@ def main():
             raise RuntimeError("PCB paste changed FreeCAD document")
         # E2C/D: native Qt console paste, real FreeCAD document edit and save.
         marker="Estudio_"+uuid.uuid4().hex[:12]
+        # FreeCAD resets the document label from its filename during Restore.
+        # Existing object labels, in contrast, belong to the native model.
+        original=read_probe(probe).get("object_labels",{})
+        candidates=sorted(name for name,label in original.items()
+                          if label!=marker and fc_object_label(fc,name,label))
+        if not candidates:
+            raise RuntimeError("no persisted native object available for edit")
+        target=candidates[0]
         board_hash=digest(board)
         before=digest(fc)
         # App.Document.save writes bytes but does not clear Gui::Document's
@@ -244,26 +261,30 @@ def main():
         # The vendored example is a disposable copy; explicitly authorize its
         # format upgrade in this isolated test profile only.
         label_cmd=("App.ParamGet('User parameter:BaseApp/Preferences/Document').SetBool('DisableVersionCheckOnSave',True); "
-                   "App.ActiveDocument.Label = "+repr(marker)+
+                   "App.ActiveDocument.getObject("+repr(target)+").Label = "+repr(marker)+
                    "; App.ActiveDocument.recompute(); assert Gui.activeDocument().save()")
         console(f,root,probe,label_cmd)
-        wait(root,lambda:digest(fc)!=before and fc_label(fc,marker)
-             and read_probe(probe).get("label")==marker
+        wait(root,lambda:digest(fc)!=before and fc_object_label(fc,target,marker)
+             and live_object(probe,fc,target,marker)
              and not f.current_title().lstrip().startswith("*")
              and not read_probe(probe).get("modal"),45,"FreeCAD GUI save with marker and clean state")
-        print("FreeCAD native GUI save verified: persisted label and cleared dirty state",flush=True)
-        proof["E2C_freecad_edit"]={"label":marker,"before_sha256":before,"saved_sha256":digest(fc),
+        print(f"FreeCAD native GUI save verified: object {target} label persisted and dirty state cleared",flush=True)
+        proof["E2C_freecad_edit"]={"object":target,"old_label":original[target],"label":marker,"before_sha256":before,"saved_sha256":digest(fc),
                                  "clean_gui_title":f.current_title()}
         proof["E2D_freecad_clipboard"]={"command_sha256":hashlib.sha256(label_cmd.encode()).hexdigest(),"native_focus":read_probe(probe).get("focus")}
         if digest(board)!=board_hash or k.process.poll() is not None:
             raise RuntimeError("FreeCAD edit changed PCB or killed peer")
-        # Reopen saved document with observer and expected title (label changed).
+        # Reopen the actual saved model, not merely a matching window title.
+        persisted=digest(fc)
         close(f,root)
-        fspec["title_pattern"]=re.escape(marker)
+        if digest(fc)!=persisted:
+            raise RuntimeError("clean close changed saved FreeCAD bytes")
         probe.unlink(missing_ok=True)
         proof["freecad_reopen"]=launch(f,root)
-        wait(root,lambda:read_probe(probe).get("label")==marker and
-             read_probe(probe).get("document")==str(fc),45,"reopened native FreeCAD label")
+        wait(root,lambda:live_object(probe,fc,target,marker),45,"reopened native FreeCAD object label")
+        if digest(fc)!=persisted or not fc_object_label(fc,target,marker):
+            raise RuntimeError("reopen changed persisted model")
+        print("FreeCAD reopen verified: same native object and saved bytes",flush=True)
         # E2E: controlled crash after a successful save. Keep other editor alive.
         # A new clean fixture profile on restart intentionally tests persisted
         # state recovery, not recovery of unsaved work.
@@ -284,9 +305,10 @@ def main():
             fspec["env"][key]=str(fc.parent/("recovery-"+key.lower()))
         probe.unlink(missing_ok=True)
         recovered=launch(f,root)
-        wait(root,lambda:read_probe(probe).get("label")==marker,45,"recovery saved document")
+        wait(root,lambda:live_object(probe,fc,target,marker),45,"recovery saved native object")
         if digest(fc)!=saved_hash or f.process.pid==crashed_pid:
             raise RuntimeError("recovery did not preserve saved document")
+        print("FreeCAD saved-state crash recovery verified",flush=True)
         proof["E2E_crash_recovery"]={"crashed_pid":crashed_pid,"new_pid":f.process.pid,
             "persisted_sha256":saved_hash,"surviving_peer":survivor,"recovered":recovered}
         # Invalid native document must not replace the active saved model.
@@ -294,9 +316,11 @@ def main():
         bad.write_bytes(b"not a FreeCAD document")
         witness=evidence/"invalid-open.json"
         script=("import json\ntry:\n App.openDocument("+repr(str(bad))+")\nexcept Exception as e:\n"
-                " open("+repr(str(witness))+",'w').write(json.dumps({'error':str(e),'active':App.ActiveDocument.Label}))\n")
+                " open("+repr(str(witness))+",'w').write(json.dumps({'error':str(e),'active':App.ActiveDocument.FileName if App.ActiveDocument else ''}))\n")
         console(f,root,probe,"exec("+repr(script)+")")
-        wait(root,lambda:witness.is_file() and read_probe(witness).get("active")==marker,45,"native invalid file rejection")
+        wait(root,lambda:witness.is_file() and bool(read_probe(witness).get("error"))
+             and read_probe(witness).get("active")==str(fc)
+             and live_object(probe,fc,target,marker),45,"native invalid file rejection")
         if digest(fc)!=saved_hash or digest(board)!=saved_board:
             raise RuntimeError("invalid file changed saved documents")
         proof["E2E_invalid_open"]=read_probe(witness)
@@ -306,11 +330,12 @@ def main():
         if f.current_title().lstrip().startswith("*"):
             console(f,root,probe,"App.ParamGet('User parameter:BaseApp/Preferences/Document').SetBool('DisableVersionCheckOnSave',True); assert Gui.activeDocument().save()")
             wait(root,lambda:not f.current_title().lstrip().startswith("*")
-                 and not read_probe(probe).get("modal") and fc_label(fc,marker),
+                 and not read_probe(probe).get("modal") and fc_object_label(fc,target,marker)
+                 and live_object(probe,fc,target,marker),
                  45,"recovered native GUI clean save")
             proof["final_fixture_save"]={"before":saved_hash,"after":digest(fc)}
         close(f,root)
-        if digest(board)!=saved_board or not fc_label(fc,marker):
+        if digest(board)!=saved_board or not fc_object_label(fc,target,marker):
             raise RuntimeError("final close did not preserve native documents")
         focus(k,root)
         close(k,root)
