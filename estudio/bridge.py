@@ -16,6 +16,7 @@ KINDS = {
     "pcb": "kicad", "schematic": "kicad", "step": "kicad",
     "enclosure": "freecad", "netlist": "kicad",
     "simulation": "ngspice", "firmware": "platformio", "spice-deck": "estudio",
+    "firmware-source": "estudio", "firmware-hex": "platformio",
 }
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
 

@@ -12,7 +12,8 @@ from .bridge import MAX_BYTES, identity, revision, digest
 from .core import ContractError
 
 EXT = {"pcb": ".kicad_pcb", "schematic": ".kicad_sch", "step": ".step",
-       "enclosure": ".FCStd", "netlist": ".net", "simulation": ".raw", "firmware": ".bin", "spice-deck": ".cir"}
+       "enclosure": ".FCStd", "netlist": ".net", "simulation": ".raw", "firmware": ".bin", "spice-deck": ".cir",
+       "firmware-source": ".c", "firmware-hex": ".hex"}
 COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 
