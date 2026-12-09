@@ -13,7 +13,7 @@ from .core import ContractError
 
 EXT = {"pcb": ".kicad_pcb", "schematic": ".kicad_sch", "step": ".step",
        "enclosure": ".FCStd", "netlist": ".net", "simulation": ".raw", "firmware": ".bin", "spice-deck": ".cir",
-       "firmware-source": ".c", "firmware-hex": ".hex", "firmware-bundle": ".zip", "fabrication-bundle": ".zip"}
+       "firmware-source": ".c", "firmware-hex": ".hex", "firmware-bundle": ".zip", "fabrication-bundle": ".zip", "assembly-bundle": ".zip"}
 COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 
