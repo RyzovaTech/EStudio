@@ -1,8 +1,8 @@
 name: E4A native STEP live link
 on:
   push:
-    branches: ['engineering/e4a-*']
-    paths: ['scripts/e4a_live_link.py', 'estudio/bridge.py', 'estudio/transfer.py', '.github/workflows/e4a.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
+    branches: ['engineering/e4a-*', 'engineering/e4b-*']
+    paths: ['scripts/e4a_live_link.py', 'estudio/native_link.py', 'tests/test_native_link.py', 'estudio/bridge.py', 'estudio/transfer.py', '.github/workflows/e4a.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -119,6 +119,12 @@ jobs:
             ${{ runner.temp }}/e4a/*.FCStd
             ${{ runner.temp }}/e4a/*.kicad_pcb
             ${{ runner.temp }}/e4a/*.FCMacro
+            ${{ runner.temp }}/e4a/link-*/*.json
+            ${{ runner.temp }}/e4a/link-*/*.log
+            ${{ runner.temp }}/e4a/link-*/*.step
+            ${{ runner.temp }}/e4a/link-*/*.FCStd
+            ${{ runner.temp }}/e4a/link-*/*.kicad_pcb
+            ${{ runner.temp }}/e4a/link-*/*.FCMacro
             ${{ runner.temp }}/evidence/build/*.txt
             ${{ runner.temp }}/evidence/build/*.json
             ${{ runner.temp }}/evidence/freecad/build/*.txt
