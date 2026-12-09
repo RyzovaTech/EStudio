@@ -13,6 +13,7 @@ from uuid import uuid4
 from .bridge import digest, identity, revision
 from .core import ContractError
 from .transfer import TransferRoot
+from .transient import RCTransient, validate_transient_raw
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,7 @@ class NativeSimulation:
             raise ContractError("trusted native solver and root required")
 
     def stage(self,bridge,deck,deck_rev,deck_sha,target,expected,*,review):
-        if not isinstance(review,Divider):
+        if type(review) not in (Divider, RCTransient):
             raise ContractError("explicit bounded analysis parameters required")
         identity(deck)
         identity(target)
@@ -120,7 +121,7 @@ class NativeSimulation:
             if not raw.is_file() or raw.stat().st_size>128*1024:
                 raise ContractError("missing or oversized native result")
             data=raw.read_bytes()
-            values=validate_raw(data,review)
+            values=validate_raw(data,review) if type(review) is Divider else validate_transient_raw(data,review)
             # Stage the exact validated bytes, not a second unchecked file read.
             receipt=bridge.stage(target,"simulation","ngspice",data,
                                  expected=expected,inputs={deck:deck_rev})
