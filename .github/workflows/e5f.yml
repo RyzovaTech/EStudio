@@ -1,0 +1,95 @@
+name: E5F electrical validation
+on:
+  push:
+    branches: ['engineering/e5f-*']
+    paths: ['estudio/**','tests/**','scripts/**','.github/workflows/e5f.yml','apps/**','upstream/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  electrical:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout exact event commit with matching Git object format
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Supply credentials only to fetch; never persist them in the repo.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if ! git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_TOKEN auth
+          actual="$(git rev-parse FETCH_HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Fetched commit does not match event commit"; exit 1
+          fi
+          git checkout --detach "$actual"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
+      - name: Materialize verified KiCad source tree
+        run: |
+          set -euo pipefail
+          python3 scripts/e1b_prepare.py kicad "$RUNNER_TEMP/upstream-kicad" "$RUNNER_TEMP/evidence/build/source-provenance.json"
+      - name: Derive exact compiler cache keys
+        id: keys
+        run: |
+          set -euo pipefail
+          recipe="$(sha256sum scripts/e1_build.sh scripts/e1b_prepare.py | sha256sum | cut -d' ' -f1)"
+          image="$(printf '%s' "${ImageOS:-ubuntu26}-${ImageVersion:-unknown}" | sha256sum | cut -d' ' -f1)"
+          for engine in kicad; do
+            tree="$(git rev-parse "HEAD:apps/$engine")"
+            echo "$engine=e2-ccache-v1-$engine-${{ runner.os }}-${{ runner.arch }}-$tree-$recipe-$image" >> "$GITHUB_OUTPUT"
+          done
+          echo "ESTUDIO_CCACHE_DIR=$RUNNER_TEMP/estudio-ccache" >> "$GITHUB_ENV"
+      - name: Restore KiCad compiler cache
+        id: kicad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.kicad }}
+      - name: Build install and smoke-test vendored KiCad
+        id: kicad-build
+        run: bash scripts/e1_build.sh kicad "$RUNNER_TEMP/upstream-kicad" "$RUNNER_TEMP/evidence/build"
+      - name: Save KiCad compiler cache
+        if: steps.kicad-build.outcome == 'success' && steps.kicad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.kicad }}
+      - name: Install native X11 prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+      - name: Run native ERC DRC and schematic pin parity
+        run: |
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 -m scripts.e5f_electrical --root "$RUNNER_TEMP/e5f" --kicad-install "$RUNNER_TEMP/evidence/build/install" --kicad-source "$RUNNER_TEMP/upstream-kicad"
+      - name: Preserve native electrical evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e5f-electrical-evidence
+          path: |
+            ${{ runner.temp }}/e5f/*.json
+            ${{ runner.temp }}/e5f/electrical-*/*.json
+            ${{ runner.temp }}/e5f/electrical-*/*.xml
+            ${{ runner.temp }}/e5f/electrical-*/*.log
+            ${{ runner.temp }}/e5f/electrical-*/*.kicad_*
+            ${{ runner.temp }}/evidence/build/*.json
+            ${{ runner.temp }}/evidence/build/*.log
+          if-no-files-found: warn
+          retention-days: 14
