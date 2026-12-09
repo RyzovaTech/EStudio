@@ -1,0 +1,5 @@
+# E6A — native fabrication candidate exports
+
+The original vendored two-layer KiCad basic_test board is the fixture. Invoke the compiled native KiCad CLI for seven explicit X2 artwork layers and metric absolute combined Excellon drill output. Independently compare circular via coordinates and diameters to the exact saved PCB and the upstream reference. Validate layer identity, units, coordinate format, termination and nonempty mandatory artwork. Package raw output with SHA-256 inventory, input revision identities and explicit diagnostic candidate approval. Guard exports against stale data, wrong bytes and overwrite. Change one via diameter and require the native output to reflect it. E5F.1 regression in the same KiCad build.
+
+Scope: known two-layer boards with round through vias and no pad drills. Gerber validation is a bounded envelope/identity check, not complete geometric CAM verification. The upstream fixture has known ERC violations and is NOT approved for manufacture. No drill slots, multilayer stacks, production clearance, BOM, physical fabrication or manufacturing dispatch. Native CI pending.
