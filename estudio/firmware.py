@@ -47,6 +47,25 @@ class AVRFixture:
                 '}\n').encode("ascii")
 
 
+
+@dataclass(frozen=True)
+class RCDriveFixture(AVRFixture):
+    """Canonical Uno D13/PB5 high-output fixture; not a measured hardware step."""
+    def source(self):
+        return (f'#include <avr/io.h>\n#include <avr/pgmspace.h>\n'
+                f'static const char marker[] PROGMEM = "{self.marker.decode()}";\n'
+                'static volatile unsigned char observed;\n'
+                'int main(void) {\n'
+                '    DDRB |= _BV(DDB5);\n'
+                '    PORTB |= _BV(PORTB5);\n'
+                '    for (;;) {\n'
+                '        for (unsigned char i=0; i<sizeof(marker)-1; ++i) {\n'
+                '            observed = pgm_read_byte(&marker[i]);\n'
+                '        }\n'
+                '    }\n'
+                '}\n').encode("ascii")
+
+
 def decode_hex(data):
     """Strict AVR flash Intel HEX validation; returns contiguous bytes."""
     if not isinstance(data,bytes) or not 0<len(data)<=256*1024:
@@ -91,7 +110,7 @@ def decode_hex(data):
 
 
 def validate_firmware(hex_data,elf_data,binary,review):
-    if type(review) is not AVRFixture:
+    if type(review) not in (AVRFixture,RCDriveFixture):
         raise ContractError("invalid firmware review")
     image=decode_hex(hex_data)
     if (not isinstance(elf_data,bytes) or not 52<=len(elf_data)<=4*1024*1024
@@ -114,7 +133,7 @@ class NativeFirmware:
         self.core.mkdir(parents=True,exist_ok=True)
 
     def stage(self,bridge,source,source_rev,source_sha,target,expected,*,review):
-        if type(review) is not AVRFixture:
+        if type(review) not in (AVRFixture,RCDriveFixture):
             raise ContractError("explicit canonical firmware review required")
         identity(source)
         identity(target)

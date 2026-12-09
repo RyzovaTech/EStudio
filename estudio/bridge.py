@@ -19,6 +19,7 @@ KINDS = {
     "firmware-source": "estudio", "firmware-hex": "platformio", "firmware-bundle": "estudio",
     "design-review": "estudio", "workflow-review": "estudio",
     "kicad-project": "kicad", "electrical-report": "estudio",
+    "interface-review": "estudio", "interface-result": "estudio",
 }
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
 
