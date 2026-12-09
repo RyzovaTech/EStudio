@@ -13,6 +13,7 @@ import math
 from estudio.bridge import Bridge, digest
 from estudio.transfer import TransferRoot
 from estudio.core import ContractError
+from estudio.native_link import NativeLink, GeometryReview, link_status, require
 
 
 def board(width):
@@ -26,75 +27,6 @@ def board(width):
 )'''.encode()
 
 
-def run(argv, cwd, env, log, timeout=240):
-    with log.open("w") as out:
-        result=subprocess.run(argv,cwd=cwd,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=timeout)
-    if result.returncode:
-        raise RuntimeError(f"native engine exit {result.returncode}: {log.read_text(errors='replace')[-5000:]}")
-
-
-def require(condition, message):
-    if not condition:
-        raise RuntimeError(message)
-
-
-def native_model(root, step, output, width, freecad, freecad_src, env, revision):
-    """Generate the FCStd using the actual Part/OCC engine, then reopen it."""
-    report=root/f"geometry-{revision}.json"
-    macro=root/f"import-{revision}.FCMacro"
-    # Run in the actual compiled FreeCAD GUI process, not a substitute Python CAD library.
-    macro.write_text(f'''
-import FreeCAD as App, FreeCADGui as Gui, Part, json, traceback
-from PySide import QtCore
-try:
-    shape=Part.Shape()
-    shape.read({str(step)!r})
-    assert not shape.isNull() and shape.isValid() and len(shape.Solids)>0
-    b=shape.BoundBox
-    bounds=[b.XMin,b.XMax,b.YMin,b.YMax,b.ZMin,b.ZMax]
-    target=[0.0,{float(width)!r},-25.0,0.0]
-    assert all(abs(a-c)<0.06 for a,c in zip(bounds[:4],target)), bounds
-    assert abs(b.ZLength-1.6)<0.2, bounds
-    assert shape.Volume>0
-    doc=App.newDocument("EstudioReference")
-    pcb=doc.addObject("Part::Feature","PCBReference")
-    pcb.Shape=shape
-    pcb.addProperty("App::PropertyString","SourceSHA256","Estudio")
-    pcb.SourceSHA256={digest(step.read_bytes())!r}
-    pcb.addProperty("App::PropertyInteger","SourceRevision","Estudio")
-    pcb.SourceRevision={revision}
-    clearance=doc.addObject("Part::Feature","ClearanceEnvelope")
-    clearance.Shape=Part.makeBox(b.XLength+4,b.YLength+4,b.ZLength+4,App.Vector(b.XMin-2,b.YMin-2,b.ZMin-2))
-    assert clearance.Shape.isValid()
-    assert abs(clearance.Shape.common(shape).Volume-shape.Volume)<0.001
-    clearance.ViewObject.Visibility=False
-    doc.recompute()
-    doc.saveAs({str(output)!r})
-    assert Gui.activeDocument().save()
-    App.closeDocument(doc.Name)
-    reopened=App.openDocument({str(output)!r})
-    ref=reopened.getObject("PCBReference")
-    assert ref.SourceRevision=={revision} and ref.SourceSHA256=={digest(step.read_bytes())!r}
-    assert ref.Shape.isValid() and len(ref.Shape.Solids)>0
-    rb=ref.Shape.BoundBox
-    assert all(abs(a-c)<0.0001 for a,c in zip(bounds,[rb.XMin,rb.XMax,rb.YMin,rb.YMax,rb.ZMin,rb.ZMax]))
-    assert reopened.getObject("ClearanceEnvelope").Shape.isValid()
-    with open({str(report)!r},"w") as f:
-        json.dump({{"ok":True,"bounds_mm":bounds,"volume_mm3":shape.Volume,"solids":len(shape.Solids),"revision":{revision},"reopened":True,"clearance_mm":2}},f)
-except Exception:
-    with open({str(report)!r},"w") as f:
-        json.dump({{"ok":False,"error":traceback.format_exc()}},f)
-finally:
-    QtCore.QTimer.singleShot(0, Gui.getMainWindow().close)
-''')
-    run(["pixi","run","--locked",str(freecad),str(macro)],freecad_src,env,root/f"freecad-{revision}.log")
-    require(report.is_file(),"FreeCAD emitted no native receipt")
-    proof=json.loads(report.read_text())
-    require(proof.get("ok") is True and proof.get("revision")==revision and proof.get("reopened") is True,str(proof))
-    require(output.is_file(),"missing native FCStd")
-    return proof
-
-
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--root",type=Path,required=True)
@@ -103,16 +35,7 @@ def main():
     args=p.parse_args()
     root=args.root.resolve()
     root.mkdir(parents=True,exist_ok=False)
-    ki=args.kicad_install.resolve()
-    fc=args.freecad_source.resolve()
-    cli=ki/"bin/kicad-cli"
-    freecad=fc/"build/release/bin/FreeCAD"
-    require(cli.is_file() and freecad.is_file(),"qualified native executables required")
-    env=os.environ.copy()
-    env.update({"XDG_CONFIG_HOME":str(root/"config"),"XDG_CACHE_HOME":str(root/"cache"),
-                "XDG_DATA_HOME":str(root/"data"),"QT_QPA_PLATFORM":"xcb","LIBGL_ALWAYS_SOFTWARE":"1",
-                "GDK_BACKEND":"x11"})
-    kenv=dict(env,LD_LIBRARY_PATH=str(ki/"lib"))
+    adapter=NativeLink(root,args.kicad_install,args.freecad_source)
     proof={"scope":"board-only native reference and clearance envelope; no component clearance or fabrication approval","revisions":[]}
     with Bridge(root/"project.sqlite") as bridge, TransferRoot(root) as transfer:
         def publish(path,key,kind,engine,expected,inputs=None):
@@ -135,22 +58,24 @@ def main():
                     proof["stale_previous_link_rejected"]=True
                 else:
                     raise RuntimeError("stale derived model was accepted")
-            snap=f"snapshot-{r}.kicad_pcb"
-            transfer.export(bridge,"board",rev,snap,expected_digest=checksum)
-            step=root/f"native-{r}.step"
-            run([str(cli),"pcb","export","step","--board-only","--user-origin","100x80mm",
-                 "-o",str(step),str(root/snap)],root,kenv,root/f"kicad-{r}.log")
-            require(digest((root/snap).read_bytes())==checksum,"native exporter changed source snapshot")
-            step_rev,step_sha=publish(step.name,"step","step","kicad",r-1,{"board":rev})
-            imported=root/f"imported-{r}.step"
-            transfer.export(bridge,"step",step_rev,imported.name,expected_digest=step_sha)
-            output=root/f"model-{r}.FCStd"
-            native=native_model(root,imported,output,width,freecad,fc,env,step_rev)
-            require(digest(imported.read_bytes())==step_sha,"native importer changed STEP")
-            model_rev,model_sha=publish(output.name,"model","enclosure","freecad",r-1,{"step":step_rev})
+            require(link_status(bridge,"board","step","model")["state"]==("missing" if r==1 else "stale"),
+                    "incorrect link status before conversion")
+            step_receipt,step_dir=adapter.stage_step(bridge,"board",rev,checksum,"step",r-1,origin=(100,80))
+            require(bridge.latest("step") is None if r==1 else bridge.latest("step")["rev"]==r-1,
+                    "staging published step before approval")
+            step_rev=bridge.approve(step_receipt.tx,step_receipt.approval)
+            step_sha=step_receipt.digest
+            review=GeometryReview((0,width,-25,0),1.6,2)
+            model_receipt,native,model_dir=adapter.stage_model(bridge,"step",step_rev,step_sha,"model",r-1,review=review)
+            require(bridge.latest("model") is None if r==1 else bridge.latest("model")["rev"]==r-1,
+                    "staging published model before approval")
+            model_rev=bridge.approve(model_receipt.tx,model_receipt.approval)
+            model_sha=model_receipt.digest
+            require(link_status(bridge,"board","step","model")["state"]=="current",
+                    "approved link is not current")
             proof["revisions"].append({"board":rev,"board_sha256":checksum,"step":step_rev,
                                        "step_sha256":step_sha,"model":model_rev,"model_sha256":model_sha,
-                                       "geometry":native})
+                                       "geometry":native,"step_evidence":step_dir.name,"model_evidence":model_dir.name})
             (root/"proof.json").write_text(json.dumps(proof,indent=2))
         require(proof.get("stale_previous_link_rejected"),"missing stale link proof")
         require(bridge.latest("model")["rev"]==2,"new model missing")
