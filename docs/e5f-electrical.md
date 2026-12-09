@@ -1,0 +1,5 @@
+# E5F.1 — Electrical rule and pin-connectivity qualification
+
+Use original vendored KiCad basic_test schematic, PCB, project and reference XML. Native KiCad ERC and DRC with schematic parity and exit-code violations, plus actual schematic XML export. An independent bounded parser compares connected pin partitions, not unstable net naming. The negative fixture moves a PCB pad to a wrong net; both native parity and the independent comparison must detect it. Known ERC defects must be reported, not silently waived. Exact input revisions, digests, raw reports and native netlist are bound to a separately approved diagnostic receipt. Old report dependencies cannot be reused. CI uses one verified KiCad build with existing compiler cache keys.
+
+Scope: flat known fixture, trusted native tools and project settings. Diagnostic approval is not design clearance. No general S-expression or hierarchical schematic support, firmware pin mapping, full electrical equivalence to simulation, physical operation or production certification. E5F.2 remains required for those cross-domain mapping gates. CI pending.
