@@ -1,0 +1,5 @@
+# E5F.2 — bounded cross-domain RC interface
+
+Generate a native flat KiCad schematic and connectivity PCB for an external Uno D13/PB5 output driving a passive RC network. Native KiCad XML supplies exact pin groups and R/C values, independently compared with the saved PCB. The resulting review derives the exact canonical 5 V ideal step deck and a constant-high PB5 source. Native ngspice validates the RC curve; vendored PlatformIO builds real AVR ELF/HEX; native avr-objdump checks set-bit instructions for DDRB and PORTB in main. Exact revision dependencies and explicit approval bind the outputs. A changed PCB value and stale result are rejected. E5F.1 native diagnostic regression runs in the same KiCad build.
+
+The generated PCB is unrouted and the connector is an explicitly declared external Uno interface, not an on-board microcontroller. No claim of ERC/DRC-clean production PCB, hardware timing, physical GPIO levels, firmware execution or arbitrary schematic conversion. No manufacturing dispatch. The native compiler and local coordinator are trusted; disassembly check is bounded, not general program verification. Native CI pending.
