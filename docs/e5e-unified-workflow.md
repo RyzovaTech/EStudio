@@ -1,0 +1,5 @@
+# E5E — unified four-engine workflow
+
+One persistent project DB connects a typed approved design review to generated PCB, native STEP and FCStd, canonical RC deck and actual ngspice waveform, canonical AVR source and actual PlatformIO HEX and firmware ZIP. All nine roles have distinct identities and exact required dependencies. Review receipt binds all nine revisions and digests, requires explicit approval, and cannot be consumed after any input changes. Synthetic contract tests and two real joint native fixture revisions are separate evidence. Native CI builds each vendored engine once, reusing existing exact compiler cache keys for CAD engines.
+
+This is a shared project lineage demonstration, not a claim that the empty outline PCB implements the simulated RC or that the firmware electrically controls that circuit. No schematic ERC, PCB DRC, electrical pin mapping, interactive unified UI, arbitrary circuit simulation, full hardware qualification or production release. E5F must address domain checks and independent joint qualification. Native CI pending.
