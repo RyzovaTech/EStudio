@@ -1,8 +1,8 @@
 name: E4A native STEP live link
 on:
   push:
-    branches: ['engineering/e4a-*', 'engineering/e4b-*']
-    paths: ['scripts/e4a_live_link.py', 'estudio/native_link.py', 'tests/test_native_link.py', 'estudio/bridge.py', 'estudio/transfer.py', '.github/workflows/e4a.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
+    branches: ['engineering/e4a-*', 'engineering/e4b-*', 'engineering/e4c-*']
+    paths: ['scripts/e4a_live_link.py', 'scripts/e4c_workspace.py', 'estudio/link_panel.py', 'estudio/native_host.py', 'scripts/e2a_fixture.py', 'estudio/native_link.py', 'tests/test_native_link.py', 'estudio/bridge.py', 'estudio/transfer.py', '.github/workflows/e4a.yml', 'apps/**', 'upstream/**', 'scripts/e1*.py', 'scripts/e1_build.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -103,16 +103,23 @@ jobs:
       - name: Install native X11 prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri python3-tk python3-xlib xdotool x11-utils
       - name: Execute real PCB to mechanical model transfer
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" python3 -m scripts.e4a_live_link --root "$RUNNER_TEMP/e4a" --kicad-install "$RUNNER_TEMP/evidence/build/install" --freecad-source "$RUNNER_TEMP/upstream-freecad"
+      - name: Prove actual native workspace Live Link controls
+        run: |
+          xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 -m scripts.e4c_workspace --root "$RUNNER_TEMP/e4c" --kicad-source "$RUNNER_TEMP/upstream-kicad" --kicad-build "$RUNNER_TEMP/evidence/build" --freecad-source "$RUNNER_TEMP/upstream-freecad" --freecad-build "$RUNNER_TEMP/evidence/freecad/build"
       - name: Preserve native conversion evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e4a-native-link-evidence
           path: |
+            ${{ runner.temp }}/e4c/evidence/
+            ${{ runner.temp }}/e4c/reference-*.FCStd
+            ${{ runner.temp }}/e4c/link-*/*.json
+            ${{ runner.temp }}/e4c/link-*/*.log
             ${{ runner.temp }}/e4a/*.json
             ${{ runner.temp }}/e4a/*.log
             ${{ runner.temp }}/e4a/*.step
