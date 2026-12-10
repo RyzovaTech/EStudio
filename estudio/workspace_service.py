@@ -17,7 +17,7 @@ from .fabrication import NativeFabrication
 from .assembly import NativeAssembly
 from .mechanical import BoxReview,NativeMechanical
 from .native_link import NativeLink,GeometryReview
-from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical
+from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical,freshness
 
 IMPORTS={"board":("pcb",".kicad_pcb"),"schematic":("schematic",".kicad_sch"),
          "project":("kicad-project",".kicad_pro"),"part":("enclosure",".FCStd"),"model":("enclosure",".FCStd")}
@@ -35,14 +35,21 @@ class Workspace:
             raise ContractError("existing trusted project directory required")
         self.db=self.root/"project.sqlite"
         self.kicad,self.freecad,self.ngspice,self.pio,self.core=kicad,freecad,ngspice,pio,core
+        with Bridge(self.db) as b,b.atomic():
+            freshness.initialize(b)
 
     @staticmethod
-    def ref(b,key,kind=None):
+    def journal_ref(b,key,kind=None):
         row=b.latest(key)
         if row is None or (kind is not None and row["kind"]!=kind):
             raise ContractError("missing approved input: "+key)
         b.dependencies(key,row["kind"],row["rev"],json.loads(row["inputs"]))
         return key,row["rev"],row["digest"]
+
+    def ref(self,b,key,kind=None):
+        ref=self.journal_ref(b,key,kind)
+        freshness.require_current(b,self.root,key,ref[1])
+        return ref
 
     @staticmethod
     def expected(b,key):
@@ -52,19 +59,35 @@ class Workspace:
     def inspect(self):
         with Bridge(self.db) as b,b.atomic():
             items=[]
+            cache={}
+            impact={}
             for row in b.db.execute("SELECT artifact,MAX(rev) AS rev FROM revisions GROUP BY artifact ORDER BY artifact"):
                 r=b.latest(row["artifact"])
                 state="current"
+                journal_state="current"
                 try:
-                    self.ref(b,r["artifact"])
-                except ContractError:
-                    state="stale or corrupt"
-                items.append(dict(id=r["artifact"],kind=r["kind"],revision=r["rev"],sha256=r["digest"],state=state))
+                    self.journal_ref(b,r["artifact"])
+                except ContractError as exc:
+                    state="stale or corrupt"  # legacy API compatibility
+                    journal_state="stale" if "stale input" in str(exc) else "integrity or dependency failure"
+                sources=freshness.assess(b,self.root,{r["artifact"]:r["rev"]},cache)
+                bad=[v for v in sources if v["status"]!="matched"]
+                if journal_state=="current" and bad:
+                    state=("saved source changed" if any(v["status"]=="changed" for v in bad)
+                           else "saved source unverified")
+                for v in bad:
+                    origin=v.get("path",v["artifact"])
+                    impact.setdefault(origin,set()).add(r["artifact"])
+                items.append(dict(id=r["artifact"],kind=r["kind"],revision=r["rev"],sha256=r["digest"],
+                                  state=state,journal_state=journal_state,saved_sources=sources,
+                                  affected_by=sorted({v.get("path",v["artifact"]) for v in bad})))
             pending=[]
             for r in b.pending():
                 pending.append(dict(tx=r.tx,approval=r.approval,id=r.artifact,kind=r.kind,
                                     expected=r.expected,sha256=r.digest,inputs=json.loads(b.lookup(r.tx)["inputs"])))
-            return {"artifacts":items,"pending":pending,"manufacturing_authorized":False}
+            return {"artifacts":items,"pending":pending,"impact":{k:sorted(v) for k,v in sorted(impact.items())},
+                    "freshness_scope":"saved disk bytes only; refresh or run an operation to recheck",
+                    "manufacturing_authorized":False}
 
 
     @staticmethod
@@ -148,6 +171,7 @@ class Workspace:
             return {k:self.ref(b,k) for k in keys}
         target=action[7:]
         ref=self.ref(b,target)
+        b.workspace_export_guard=lambda key,rev:freshness.require_current(b,self.root,key,rev)
         if target=="fabrication":
             return fabrication.export_candidate(b,self.root,name,*ref,refs("board","project"))
         if target=="assembly":
@@ -171,8 +195,11 @@ class Workspace:
         with Bridge(self.db) as b:
             if b.pending():
                 raise ContractError("resolve staged receipts first")
-            def put(key,kind,raw):
-                return b.stage(key,kind,KINDS[kind],raw,expected=self.expected(b,key),inputs=self.source_parents(b,key,raw))
+            def put(key,kind,raw,paths=None):
+                records=freshness.records_for(key,raw,paths) if paths is not None else None
+                return b.stage(key,kind,KINDS[kind],raw,expected=self.expected(b,key),
+                               inputs=self.source_parents(b,key,raw),
+                               on_stage=(lambda journal,tx:freshness.attach(journal,tx,records)) if records is not None else None)
             def refs(*keys):
                 return {k:self.ref(b,k) for k in keys}
             def result(receipt,detail=None):
@@ -181,15 +208,16 @@ class Workspace:
                 return self.export(b,action,params)
             if action=="stage-design":
                 box,fw=self.reviews(params)
-                sources={k:self.saved(k,params[k+"_path"]) for k in ("board","schematic","project","model")}
+                paths={k:params[k+"_path"] for k in ("board","schematic","project","model")}
+                sources={k:self.saved(k,path) for k,path in paths.items()}
                 sources["source"]=fw.source()
                 raw=manufacturing.design_plan(sources,box,fw)
-                return result(put("design","design-review",raw),json.loads(raw))
+                return result(put("design","design-review",raw,paths),json.loads(raw))
             if action.startswith("stage-") and action[6:] in IMPORTS:
                 key=action[6:]
                 kind,_=IMPORTS[key]
                 path=params.get(key+"_path") if b.latest("design") and key in manufacturing.SOURCES else params["path"]
-                return result(put(key,kind,self.saved(key,path)))
+                return result(put(key,kind,self.saved(key,path),{key:path}))
             if action=="package-firmware":
                 return result(self.package_firmware(b,AVRFixture(int(params["fixture"]))))
             if action in ("stage-divider","simulate"):
@@ -249,6 +277,6 @@ class Workspace:
             if row["approval"]!=approval or row["state"]!="staged":
                 raise ContractError("receipt no longer staged or changed")
             if accept:
-                return b.approve(tx,approval)
+                return b.approve(tx,approval,on_approve=lambda journal,receipt,rev:freshness.approve_context(journal,self.root,receipt,rev))
             b.cancel(tx)
             return "rejected"

@@ -59,6 +59,8 @@ class WorkspacePanel(ttk.Frame):
             self.tree.heading(k,text=k)
             self.tree.column(k,width=100)
         self.tree.pack(fill="both",expand=True)
+        self.tree.bind("<<TreeviewSelect>>",self.show_impact)
+        ttk.Label(right,text="Refresh after saving files. Select an artifact for saved-source impact.",wraplength=700).pack(anchor="w")
         ttk.Label(right,text="Select pending receipt; review exact SHA-256 and dependencies").pack(anchor="w")
         self.pending=ttk.Combobox(right,state="readonly")
         self.pending.pack(fill="x")
@@ -79,6 +81,17 @@ class WorkspacePanel(ttk.Frame):
         self.details.delete("1.0","end")
         self.details.insert("1.0",value)
         self.details.configure(state="disabled")
+
+    def show_impact(self,event=None):
+        if self.snapshot["pending"]:
+            return
+        selected=self.tree.selection()
+        if not selected:
+            return
+        key=self.tree.item(selected[0],"text")
+        item=next((r for r in self.snapshot["artifacts"] if r["id"]==key),None)
+        if item:
+            self.text(json.dumps({"artifact":item,"affected_outputs":{p:self.snapshot.get("impact",{}).get(p,[]) for p in item.get("affected_by",[])}},indent=2))
 
     def show_receipt(self):
         index=self.pending.current()
@@ -126,7 +139,8 @@ class WorkspacePanel(ttk.Frame):
                 self.show_receipt()
             else:
                 self.text(json.dumps(result,indent=2,default=str) if result is not None else "")
-            self.status.set("Complete. Approval is not manufacturing clearance.")
+            changed=snapshot.get("impact",{})
+            self.status.set("Saved-source review required: "+str(len(changed))+" source(s). Select affected artifacts." if changed else "Complete. Saved disk bytes checked; no manufacturing clearance.")
         except Exception as exc:
             self.last_error=str(exc)
             self.status.set("Rejected: "+self.last_error)
