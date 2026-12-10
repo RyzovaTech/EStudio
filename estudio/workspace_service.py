@@ -5,10 +5,11 @@
 
 """Trusted local workspace controller. Native bounded adapters, explicit receipts."""
 import json
+import re
 from pathlib import Path
-from .bridge import Bridge,KINDS
+from .bridge import Bridge,KINDS,digest,encode
 from .core import ContractError
-from .transfer import TransferRoot
+from .transfer import TransferRoot,check_type
 from .simulation import Divider,NativeSimulation
 from .firmware import AVRFixture,NativeFirmware
 from .electrical import ElectricalCheck
@@ -16,13 +17,15 @@ from .fabrication import NativeFabrication
 from .assembly import NativeAssembly
 from .mechanical import BoxReview,NativeMechanical
 from .native_link import NativeLink,GeometryReview
-from . import manufacturing,readiness
+from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical
 
 IMPORTS={"board":("pcb",".kicad_pcb"),"schematic":("schematic",".kicad_sch"),
-         "project":("kicad-project",".kicad_pro"),"part":("enclosure",".FCStd")}
+         "project":("kicad-project",".kicad_pro"),"part":("enclosure",".FCStd"),"model":("enclosure",".FCStd")}
 ACTIONS=("stage-board","stage-schematic","stage-project","stage-part","stage-divider",
          "simulate","stage-firmware","compile","electrical","fabrication","assembly",
-         "mechanical","step","reference","candidate","readiness")
+         "mechanical","step","reference","candidate","readiness","stage-design","stage-model",
+         "package-firmware","export-fabrication","export-assembly","export-mechanical",
+         "export-firmware","export-candidate","export-readiness")
 
 
 class Workspace:
@@ -63,6 +66,105 @@ class Workspace:
                                     expected=r.expected,sha256=r.digest,inputs=json.loads(b.lookup(r.tx)["inputs"])))
             return {"artifacts":items,"pending":pending,"manufacturing_authorized":False}
 
+
+    @staticmethod
+    def reviews(params):
+        return BoxReview(*(int(params[k]) for k in ("width","depth","height"))),AVRFixture(int(params["fixture"]))
+
+    def saved(self,role,path):
+        kind,ext=IMPORTS[role]
+        if not isinstance(path,str) or not path.lower().endswith(ext.lower()):
+            raise ContractError("wrong saved source extension: "+role)
+        with TransferRoot(self.root) as t:
+            with t.parent(path) as (fd,name):
+                raw=t.read_at(fd,name)
+        if kind=="kicad-project":
+            if not isinstance(json.loads(raw),dict):
+                raise ContractError("expected JSON project settings")
+        else:
+            check_type(path,kind,raw)
+        return raw
+
+    def source_parents(self,b,key,raw):
+        if key not in manufacturing.SOURCES or b.latest("design") is None:
+            return {}
+        ref=self.ref(b,"design","design-review")
+        plan=json.loads(b.read(ref[0],ref[1]))
+        if plan.get("source_sha256",{}).get(key)!=digest(raw):
+            raise ContractError("saved source differs from approved design plan; stage a new plan")
+        return {"design":ref[1]}
+
+    def write_build_proof(self,b,r,job,proof,source):
+        # Trusted local coordinator evidence; not a signature. Bind to receipt
+        # and approved source, not a mutable "latest job" pointer.
+        if job.parent.resolve()!=self.root or not re.fullmatch(r"fw-[0-9a-f]{32}",job.name):
+            raise ContractError("unexpected native build job")
+        data={"schema":1,"tx":r.tx,"hex_sha256":r.digest,"source":list(source),
+              "job":job.name,"proof":proof}
+        try:
+            with (self.root/("build-"+r.tx+".json")).open("xb") as f:
+                f.write(encode(data).encode())
+                f.flush()
+                import os
+                os.fsync(f.fileno())
+        except BaseException:
+            b.cancel(r.tx)
+            raise
+
+    def package_firmware(self,b,review):
+        source=self.ref(b,"source","firmware-source")
+        hx=self.ref(b,"hex","firmware-hex")
+        # Several receipts may deduplicate to the same revision. Only a
+        # committed exact matching receipt with its own evidence is eligible.
+        rows=b.db.execute("SELECT tx FROM transfers WHERE artifact='hex' AND state='committed' AND result_rev=? AND digest=? ORDER BY tx",
+                          (hx[1],hx[2])).fetchall()
+        for row in rows:
+            tx=row["tx"]
+            try:
+                with TransferRoot(self.root) as t:
+                    with t.parent("build-"+tx+".json") as (fd,name):
+                        raw=t.read_at(fd,name)
+            except ContractError:
+                continue
+            try:
+                if len(raw)>16384:
+                    raise ValueError("build evidence size")
+                obj=json.loads(raw)
+                if (obj["schema"]!=1 or obj["tx"]!=tx or obj["hex_sha256"]!=hx[2]
+                        or obj["source"]!=list(source) or not re.fullmatch(r"fw-[0-9a-f]{32}",obj["job"])):
+                    raise ValueError("wrong build evidence lineage")
+                job=self.root/obj["job"]
+                if job.is_symlink() or not job.is_dir():
+                    raise ValueError("unsafe build job")
+                return firmware_bundle.stage_bundle(b,job,obj["proof"],"source",source[1],
+                                                    "hex",hx[1],"firmware",self.expected(b,"firmware"),review=review)
+            except (ValueError,KeyError,TypeError,OSError):
+                continue
+        raise ContractError("no matching approved native build evidence; compile again")
+
+    def export(self,b,action,params):
+        name=params["output"]
+        def refs(*keys):
+            return {k:self.ref(b,k) for k in keys}
+        target=action[7:]
+        ref=self.ref(b,target)
+        if target=="fabrication":
+            return fabrication.export_candidate(b,self.root,name,*ref,refs("board","project"))
+        if target=="assembly":
+            return assembly.export_candidate(b,self.root,name,*ref,refs("board","schematic","project"))
+        if target=="firmware":
+            fw=AVRFixture(int(params["fixture"]))
+            return firmware_bundle.export_bundle(b,self.root,name,*ref,source="source",
+                    source_rev=self.ref(b,"source")[1],hex_id="hex",hex_rev=self.ref(b,"hex")[1],review=fw)
+        box,fw=self.reviews(params)
+        if target=="mechanical":
+            model="model" if b.latest("design") else "part"
+            return mechanical.export_candidate(b,self.root,name,*ref,self.ref(b,model),box)
+        graph={k:self.ref(b,k,kind) for k,(kind,_) in manufacturing.GRAPH.items()}
+        if target=="candidate":
+            return manufacturing.export_candidate(b,self.root,name,graph,*ref,box=box,fw=fw)
+        return readiness.export_report(b,self.root,name,graph,self.ref(b,"candidate"),{},ref,box=box,fw=fw)
+
     def stage(self,action,params):
         if action not in ACTIONS:
             raise ContractError("unsupported action")
@@ -70,26 +172,26 @@ class Workspace:
             if b.pending():
                 raise ContractError("resolve staged receipts first")
             def put(key,kind,raw):
-                return b.stage(key,kind,KINDS[kind],raw,expected=self.expected(b,key))
+                return b.stage(key,kind,KINDS[kind],raw,expected=self.expected(b,key),inputs=self.source_parents(b,key,raw))
             def refs(*keys):
                 return {k:self.ref(b,k) for k in keys}
             def result(receipt,detail=None):
                 return {"receipt":receipt.tx,"details":detail}
+            if action.startswith("export-"):
+                return self.export(b,action,params)
+            if action=="stage-design":
+                box,fw=self.reviews(params)
+                sources={k:self.saved(k,params[k+"_path"]) for k in ("board","schematic","project","model")}
+                sources["source"]=fw.source()
+                raw=manufacturing.design_plan(sources,box,fw)
+                return result(put("design","design-review",raw),json.loads(raw))
             if action.startswith("stage-") and action[6:] in IMPORTS:
                 key=action[6:]
-                kind,ext=IMPORTS[key]
-                path=params["path"]
-                with TransferRoot(self.root) as t:
-                    if kind=="kicad-project":
-                        # Project settings have no executable import path here.
-                        if not path.lower().endswith(ext):
-                            raise ContractError("expected KiCad project settings")
-                        with t.parent(path) as (fd,name):
-                            raw=t.read_at(fd,name)
-                        if not isinstance(json.loads(raw),dict):
-                            raise ContractError("expected JSON project settings")
-                        return result(put(key,kind,raw))
-                    return result(t.stage_file(b,path,key,kind,KINDS[kind],expected=self.expected(b,key)))
+                kind,_=IMPORTS[key]
+                path=params.get(key+"_path") if b.latest("design") and key in manufacturing.SOURCES else params["path"]
+                return result(put(key,kind,self.saved(key,path)))
+            if action=="package-firmware":
+                return result(self.package_firmware(b,AVRFixture(int(params["fixture"]))))
             if action in ("stage-divider","simulate"):
                 review=Divider(float(params["volts"]),float(params["upper"]),float(params["lower"]))
                 if action=="stage-divider":
@@ -101,8 +203,10 @@ class Workspace:
                 review=AVRFixture(int(params["fixture"]))
                 if action=="stage-firmware":
                     return result(put("source","firmware-source",review.source()))
-                r,detail,_=NativeFirmware(self.root,self.pio,self.core).stage(
-                    b,*self.ref(b,"source","firmware-source"),"hex",self.expected(b,"hex"),review=review)
+                source=self.ref(b,"source","firmware-source")
+                r,detail,job=NativeFirmware(self.root,self.pio,self.core).stage(
+                    b,*source,"hex",self.expected(b,"hex"),review=review)
+                self.write_build_proof(b,r,job,detail,source)
                 return result(r,detail)
             if action in ("electrical","fabrication","assembly"):
                 if action=="fabrication":
@@ -116,7 +220,7 @@ class Workspace:
             if action=="mechanical":
                 box=BoxReview(*(int(params[k]) for k in ("width","depth","height")))
                 r,detail,_=NativeMechanical(self.root,self.freecad).stage(
-                    b,self.ref(b,"part","enclosure"),"mechanical",self.expected(b,"mechanical"),review=box)
+                    b,self.ref(b,"model" if b.latest("design") else "part","enclosure"),"mechanical",self.expected(b,"mechanical"),review=box)
                 return result(r,detail)
             if action in ("step","reference"):
                 link=NativeLink(self.root,self.kicad,self.freecad)
