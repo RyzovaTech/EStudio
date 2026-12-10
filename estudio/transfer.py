@@ -146,6 +146,10 @@ class TransferRoot:
             raise ContractError("revision/digest acknowledgement mismatch")
         data=bridge.read(artifact,rev)
         check_type(relative,row["kind"],data)
+        # Workspace exports opt into saved-file freshness at the final publication boundary.
+        guard=getattr(bridge,"workspace_export_guard",None)
+        if guard is not None:
+            guard(artifact,rev)
         with self.parent(relative) as (fd,name):
             # Identical content already published is an idempotent retry;
             # differing existing content or unsafe file type is rejected.

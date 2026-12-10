@@ -140,7 +140,7 @@ class Bridge:
                 pending.extend(json.loads(row["inputs"]).items())
         return current
 
-    def stage(self, artifact, kind, engine, content, *, expected, inputs=None):
+    def stage(self, artifact, kind, engine, content, *, expected, inputs=None, on_stage=None):
         identity(artifact)
         revision(expected)
         if not isinstance(kind, str) or kind not in KINDS or KINDS[kind] != engine:
@@ -162,6 +162,8 @@ class Bridge:
             self.dependencies(artifact, kind, expected, inputs)
             self.db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?,?,?, 'staged',NULL)",
                             (tx,approval,artifact,kind,expected,checksum,encode(inputs),content))
+            if on_stage is not None:
+                on_stage(self,tx)
         return Receipt(tx,approval,artifact,kind,expected,checksum)
 
     def lookup(self, tx):
@@ -170,7 +172,7 @@ class Bridge:
             raise ContractError("unknown transfer")
         return row
 
-    def approve(self, tx, approval):
+    def approve(self, tx, approval, *, on_approve=None):
         """Caller must obtain user approval for the exact receipt first."""
         with self.atomic():
             row = self.lookup(tx)
@@ -204,6 +206,8 @@ class Bridge:
                 result = row["expected"] + 1
                 self.db.execute("INSERT INTO revisions VALUES(?,?,?,?,?,?)",
                                 (row["artifact"],result,row["kind"],row["digest"],row["inputs"],row["data"]))
+            if on_approve is not None:
+                on_approve(self,row,result)
             self.db.execute("UPDATE transfers SET state='committed',result_rev=? WHERE tx=?", (result,tx))
             return result
 
