@@ -8,8 +8,8 @@ EStudio combines vendored KiCad, FreeCAD, ngspice and PlatformIO Core with a loc
 
 - E1–E4: pinned upstream sources, Linux native build/workspace fixtures, durable SQLite bridge, guarded artifact transfer and board-to-mechanical Live Link controls.
 - E5: bounded native DC/RC simulation, AVR builds, ERC/DRC, pin and component comparison, shared revision workflows.
-- E6: native fabrication, assembly, mechanical and firmware candidate packages; shared source graph, electrical diagnostics and fail-closed readiness reporting. Latest E6E policy tests passed; updated native readiness integration is not yet qualified.
-- E7: production qualification in progress. Native editor integration is Linux/X11 fixture scope; most later workflow capabilities are Python adapters and test scripts, not complete user-facing controls. No general-purpose engineering suite or physical manufacturing authorization.
+- E6: native fabrication, assembly, mechanical and firmware candidate packages; shared source graph, electrical diagnostics and fail-closed readiness reporting. E6E readiness integration subsequently passed the bounded E7 native regression.
+- E7: production qualification in progress. E7G bounded manufacturing graph and export controls passed native UI qualification. Native editor integration remains Linux/X11 fixture scope; general-purpose editor integration is incomplete. No general-purpose engineering suite or physical manufacturing authorization.
 
 ## Developer checks
 
@@ -22,6 +22,10 @@ python -m estudio.audit /path/to/project.sqlite
 ```
 
 The audit command opens an existing project database read-only, reports integrity and stale state separately, and exits nonzero for integrity failures. It does not repair data or certify engineering safety. Native qualification workflows and engine build recipes live in `.github/workflows/` and `scripts/`. See [architecture](docs/architecture.md), [upstreams](docs/upstreams.md) and [E7A audit](docs/e7a-audit.md).
+
+## Private beta
+
+See [reviewer protocol](docs/e8a-reviewer.md). The first-party coordinator kit requires separately provisioned trusted native engines. No full native installer or public distribution qualification yet.
 
 ## Distribution boundary
 

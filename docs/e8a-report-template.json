@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "scope": "independent private beta review template; no observed results",
+  "commit": null,
+  "reviewer": null,
+  "independence": null,
+  "environment": {
+    "os": null,
+    "hardware": null,
+    "python": null,
+    "engines": null
+  },
+  "cases": [
+    {
+      "id": "installation",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "divider",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "firmware_restart",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "design_graph",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "domain_outputs",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "candidate_readiness",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "stale_rejection",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    },
+    {
+      "id": "usability_resources",
+      "status": "not-run",
+      "observations": null,
+      "evidence": []
+    }
+  ],
+  "defects": [],
+  "blockers": [],
+  "commercial_release_authorized": false
+}
