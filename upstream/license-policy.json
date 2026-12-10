@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "first_party_license": "MPL-2.0",
+  "vendor_scope": "apps/",
+  "redistribution_qualified": false,
+  "engines": [
+    {
+      "id": "kicad",
+      "path": "apps/kicad/LICENSE",
+      "root_license": "GPL-3.0 family",
+      "marker": "GNU GENERAL PUBLIC LICENSE",
+      "review": "Per-file GPL variants, libraries, models, assets and corresponding source."
+    },
+    {
+      "id": "freecad",
+      "path": "apps/freecad/LICENSE",
+      "root_license": "LGPL-2.1 family",
+      "marker": "GNU LESSER GENERAL PUBLIC LICENSE",
+      "review": "Per-file and submodule terms, linking/relinking requirements and bundled dependencies."
+    },
+    {
+      "id": "ngspice",
+      "path": "apps/ngspice/COPYING",
+      "root_license": "Modified BSD with mixed terms",
+      "marker": "Modified BSD",
+      "review": "Mixed LGPL/GPL/MPL/MIT/public-domain files and manual license; exact enabled components."
+    },
+    {
+      "id": "platformio",
+      "path": "apps/platformio/LICENSE",
+      "root_license": "Apache-2.0",
+      "marker": "Apache License",
+      "review": "NOTICE and attribution; separately resolved platforms, toolchains, Python dependencies and firmware libraries."
+    }
+  ]
+}

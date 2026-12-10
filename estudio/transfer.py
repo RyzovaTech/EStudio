@@ -1,3 +1,8 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MPL-2.0
+
 """E3B local artifact transfer. Linux/POSIX, trusted project root and coordinator."""
 from contextlib import contextmanager
 import hashlib
@@ -47,8 +52,31 @@ def check_type(path, kind, data):
                     raise ContractError("FCStd expansion exceeds bound")
                 if sum(e.filename=="Document.xml" for e in entries)!=1:
                     raise ContractError("missing or ambiguous native document")
-                if any(e.flag_bits & 1 for e in entries):
-                    raise ContractError("encrypted native document")
+                names=set()
+                for e in entries:
+                    # Check original name as ZipInfo may truncate embedded NUL.
+                    raw=e.orig_filename
+                    name=e.filename
+                    parts=name[:-1].split("/") if e.is_dir() else name.split("/")
+                    if (raw!=name or len(name)>1024 or "\\" in name or ":" in name
+                            or any(p in ("", ".", "..") for p in parts)
+                            or any(ord(c)<32 or ord(c)==127 for c in name)
+                            or name.rstrip("/") in names):
+                        raise ContractError("unsafe or duplicate FCStd member")
+                    names.add(name.rstrip("/"))
+                    if e.flag_bits & 1:
+                        raise ContractError("encrypted native document")
+                    mode=stat.S_IFMT(e.external_attr>>16)
+                    if mode not in (0,stat.S_IFREG,stat.S_IFDIR) or (mode==stat.S_IFDIR and not e.is_dir()):
+                        raise ContractError("unsupported FCStd member type")
+                    if e.compress_type not in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED):
+                        raise ContractError("unsupported FCStd compression")
+                # Reject file/directory conflicts without extracting anything.
+                regular={e.filename for e in entries if not e.is_dir()}
+                for e in entries:
+                    parts=e.filename.rstrip("/").split("/")
+                    if any("/".join(parts[:i]) in regular for i in range(1,len(parts))):
+                        raise ContractError("FCStd file/directory conflict")
         except zipfile.BadZipFile as exc:
             raise ContractError("invalid FCStd container") from exc
 

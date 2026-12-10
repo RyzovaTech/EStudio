@@ -1,3 +1,8 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MPL-2.0
+
 import os
 from pathlib import Path
 import tempfile
@@ -90,3 +95,30 @@ class TransferTests(unittest.TestCase):
         self.b.approve(r.tx,r.approval)
         self.t.export(self.b,"model",1,"copy.FCStd",expected_digest=r.digest)
         self.assertEqual((self.root/"copy.FCStd").read_bytes(),data)
+
+
+    def test_fcstd_archive_member_boundaries(self):
+        import io
+        import stat
+        import warnings
+        import zipfile
+        from estudio.transfer import check_type
+
+        def archive(extra):
+            data=io.BytesIO()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore",UserWarning)
+                with zipfile.ZipFile(data,"w") as z:
+                    z.writestr("Document.xml",b"<Document/>")
+                    for name in extra:
+                        z.writestr(name,b"x")
+            return data.getvalue()
+
+        check_type("model.FCStd","enclosure",archive(["Shape.brp","GuiDocument.xml"]))
+        link=zipfile.ZipInfo("link")
+        link.create_system=3
+        link.external_attr=(stat.S_IFLNK|0o777)<<16
+        for extra in (["../escape"],["/absolute"],["a\\b"],["C:/x"],["nested/../x"],
+                      ["same","same"],["file","file/child"],[link],["bad\nname"]):
+            with self.subTest(extra=extra),self.assertRaises(ContractError):
+                check_type("model.FCStd","enclosure",archive(extra))
