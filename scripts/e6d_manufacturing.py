@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from estudio.bridge import Bridge,KINDS
 from estudio.core import ContractError
-from estudio import fabrication,assembly,mechanical,manufacturing
+from estudio import fabrication,assembly,mechanical,manufacturing,readiness
 from estudio.electrical import ElectricalCheck
 from estudio.firmware import AVRFixture,NativeFirmware
 from estudio.firmware_bundle import stage_bundle
@@ -81,6 +81,14 @@ def main():
             need((root/"conflict.zip").read_bytes()==b"existing","conflict overwritten")
         else:
             raise RuntimeError("conflicting file overwritten")
+        candidate=("candidate",1,r.digest)
+        rr,assessment=readiness.stage_report(b,refs,candidate,{},"readiness",0,box=box,fw=fw)
+        need(assessment["gates"]["package_integrity"]["status"]=="pass","integrity gate failed")
+        need(assessment["gates"]["electrical_rules"]["status"]=="blocked","electrical findings lost")
+        need(assessment["manufacturing_authorized"] is False,"invalid clearance")
+        review_ref=("readiness",1,rr.digest)
+        need(b.approve(rr.tx,rr.approval)==1,"readiness approval")
+        readiness.export_report(b,root,"readiness.json",refs,candidate,{},review_ref,box=box,fw=fw)
         # A new source plan invalidates all descendant packages, even if their
         # approved bytes remain present in the durable database.
         new_sources=dict(sources,source=AVRFixture(2).source())
@@ -93,6 +101,12 @@ def main():
             need(not (root/"stale.zip").exists(),"stale file published")
         else:
             raise RuntimeError("stale candidate exported")
+        try:
+            readiness.export_report(b,root,"stale-readiness.json",refs,candidate,{},review_ref,box=box,fw=fw)
+        except ContractError:
+            need(not (root/"stale-readiness.json").exists(),"stale readiness published")
+        else:
+            raise RuntimeError("stale readiness export accepted")
         (root/"proof.json").write_text(json.dumps({"candidate_sha256":r.digest,"manifest":meta,
              "unapproved_rejected":True,"overwrite_rejected":True,"stale_rejected":True,
              "native_firmware":proof},indent=2))
