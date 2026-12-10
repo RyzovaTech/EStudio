@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+from .worker import run as supervised_run
 from uuid import uuid4
 
 from .bridge import digest, identity, revision
@@ -159,7 +160,7 @@ class NativeFirmware:
             env.update({"PLATFORMIO_CORE_DIR":str(self.core),"PLATFORMIO_SETTING_ENABLE_TELEMETRY":"no",
                         "PLATFORMIO_SETTING_CHECK_PLATFORMIO_INTERVAL":"0","LC_ALL":"C"})
             with (job/"build.log").open("w") as log:
-                result=subprocess.run([str(self.pio),"run","--project-dir",str(job),"--environment","uno"],
+                result=supervised_run([str(self.pio),"run","--project-dir",str(job),"--environment","uno"],
                                       cwd=job,env=env,stdin=subprocess.DEVNULL,stdout=log,
                                       stderr=subprocess.STDOUT,timeout=900)
             if result.returncode:
@@ -173,7 +174,7 @@ class NativeFirmware:
                 raise ContractError("missing or oversized native build artifacts")
             objcopy=self.core/"packages/toolchain-atmelavr/bin/avr-objcopy"
             binary=job/"flash.bin"
-            subprocess.run([str(objcopy),"-O","binary","-R",".eeprom",str(elf),str(binary)],
+            supervised_run([str(objcopy),"-O","binary","-R",".eeprom",str(elf),str(binary)],
                            cwd=job,env=env,stdin=subprocess.DEVNULL,check=True,timeout=30)
             if not binary.is_file() or not 0<binary.stat().st_size<=FLASH_LIMIT:
                 raise ContractError("invalid flash binary length")

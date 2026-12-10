@@ -9,7 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk,filedialog
+from .worker import Job
+import time
 from .workspace_service import Workspace,ACTIONS
 
 DEFAULTS={"path":"board.kicad_pcb","volts":"10","upper":"1000","lower":"1000",
@@ -29,6 +31,7 @@ class WorkspacePanel(ttk.Frame):
         self.snapshot={"artifacts":[],"pending":[]}
         self.last_error=None
         self.review_details={}
+        self.job=None
         self.action=tk.StringVar(value=ACTIONS[0])
         self.status=tk.StringVar(value="Trusted local files only. No hardware or manufacturing authorization.")
         ttk.Label(self,text="EStudio | Engineering workspace",font=("TkDefaultFont",16,"bold")).pack(anchor="w")
@@ -38,7 +41,11 @@ class WorkspacePanel(ttk.Frame):
         left=ttk.Frame(body,padding=5)
         left.pack(side="left",fill="y")
         ttk.Label(left,text="Bounded native workflow").pack(anchor="w")
-        ttk.Combobox(left,textvariable=self.action,values=ACTIONS,state="readonly",width=26).pack(fill="x")
+        selector=ttk.Combobox(left,textvariable=self.action,values=ACTIONS,state="readonly",width=26)
+        selector.pack(fill="x")
+        selector.bind("<<ComboboxSelected>>",lambda e:self.hint())
+        self.hint_text=tk.StringVar(value="Import a trusted saved file under the project root.")
+        ttk.Label(left,textvariable=self.hint_text,wraplength=340).pack(fill="x")
         self.fields={}
         for key,value in DEFAULTS.items():
             v=tk.StringVar(value=value)
@@ -47,10 +54,14 @@ class WorkspacePanel(ttk.Frame):
             row.pack(fill="x")
             ttk.Label(row,text=key,width=16).pack(side="left")
             ttk.Entry(row,textvariable=v,width=24).pack(side="left")
+            if key=="path" or key.endswith("_path"):
+                ttk.Button(row,text="…",width=3,command=lambda k=key:self.pick(k)).pack(side="left")
         self.stage_button=ttk.Button(left,text="Run selected operation",command=self.stage)
         self.stage_button.pack(fill="x",pady=4)
         self.refresh_button=ttk.Button(left,text="Refresh project",command=self.refresh)
         self.refresh_button.pack(fill="x")
+        self.stop_button=ttk.Button(left,text="Cancel running native operation",command=self.stop)
+        self.stop_button.pack(fill="x")
         right=ttk.Frame(body,padding=5)
         right.pack(side="left",fill="both",expand=True)
         self.tree=ttk.Treeview(right,columns=("kind","rev","state"),show="tree headings",height=10)
@@ -76,6 +87,26 @@ class WorkspacePanel(ttk.Frame):
         self.cancel_button.pack(side="left")
         self.refresh()
 
+    def pick(self,key):
+        chosen=filedialog.askopenfilename(initialdir=self.controller.root)
+        if chosen:
+            try:
+                relative=Path(chosen).relative_to(self.controller.root)
+                self.fields[key].set(relative.as_posix())
+            except ValueError:
+                self.status.set("Select a trusted saved source inside the project directory.")
+
+    def hint(self):
+        name=self.action.get()
+        self.hint_text.set("Choose saved paths, approve design, then stage each exact source." if name=="stage-design"
+            else "Review and approve the native result; no manufacturing clearance." if not name.startswith("export-")
+            else "Export an approved current snapshot to a new relative path.")
+
+    def stop(self):
+        if self.job is not None:
+            self.job.cancel()
+            self.status.set("Cancellation requested; waiting for native process cleanup.")
+
     def text(self,value):
         self.details.configure(state="normal")
         self.details.delete("1.0","end")
@@ -97,14 +128,16 @@ class WorkspacePanel(ttk.Frame):
         index=self.pending.current()
         if 0<=index<len(self.snapshot["pending"]):
             r=self.snapshot["pending"][index]
-            self.text(json.dumps({"receipt":r,"operation_details":self.review_details.get(r["tx"])},indent=2,default=str))
+            self.text(json.dumps({"receipt":r,"operation_details":r.get("preview")},indent=2,default=str))
         self.controls()
 
     def controls(self):
         idle=self.future is None and not self.closed
         selected=0<=self.pending.current()<len(self.snapshot["pending"])
+        can_approve=selected and self.snapshot["pending"][self.pending.current()].get("preview") is not None
+        self.stop_button.configure(state="normal" if not idle and self.job is not None else "disabled")
         for button,enabled in ((self.stage_button,idle and not self.snapshot["pending"]),
-                               (self.refresh_button,idle),(self.approve_button,idle and selected),
+                               (self.refresh_button,idle),(self.approve_button,idle and can_approve),
                                (self.cancel_button,idle and selected)):
             button.configure(state="normal" if enabled else "disabled")
 
@@ -119,6 +152,8 @@ class WorkspacePanel(ttk.Frame):
 
     def poll(self):
         if not self.future.done():
+            if self.job is not None and not self.job.cancelled.is_set():
+                self.status.set(f"Running {self.job.command or 'validation'} — {time.monotonic()-self.job.started:.1f}s")
             self.after(50,self.poll)
             return
         try:
@@ -131,7 +166,7 @@ class WorkspacePanel(ttk.Frame):
             for item in self.tree.get_children():
                 self.tree.delete(item)
             for item in snapshot["artifacts"]:
-                self.tree.insert("","end",text=item["id"],values=(item["kind"],item["revision"],item["state"]))
+                self.tree.insert("","end",text=item["id"],values=(item["kind"],item["revision"],item["journal_state"] if item["journal_state"]!="current" else item["state"]))
             self.pending["values"]=[r["id"]+" | "+r["tx"] for r in snapshot["pending"]]
             self.pending.set("")
             if snapshot["pending"]:
@@ -146,6 +181,7 @@ class WorkspacePanel(ttk.Frame):
             self.status.set("Rejected: "+self.last_error)
         finally:
             self.future=None
+            self.job=None
             self.controls()
 
     def refresh(self):
@@ -154,7 +190,11 @@ class WorkspacePanel(ttk.Frame):
     def stage(self):
         action=self.action.get()
         params={k:v.get() for k,v in self.fields.items()}
-        self.submit(lambda:(self.controller.stage(action,params),self.controller.inspect()))
+        if self.future is not None or self.closed:
+            return
+        self.job=None if action.startswith("export-") else Job()
+        job=self.job
+        self.submit(lambda:(self.controller.stage(action,params,job=job),self.controller.inspect()))
 
     def decide(self,accept):
         idx=self.pending.current()

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from .worker import run as supervised_run
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 from .bridge import digest, encode, identity, revision
@@ -217,7 +218,7 @@ class ElectricalCheck:
                  XDG_DATA_HOME=str(job/"data"))
         def run(args,label,allowed):
             with (job/(label+".log")).open("w") as log:
-                p=subprocess.run([str(self.cli),*args],cwd=job,env=env,stdin=subprocess.DEVNULL,
+                p=supervised_run([str(self.cli),*args],cwd=job,env=env,stdin=subprocess.DEVNULL,
                                  stdout=log,stderr=subprocess.STDOUT,timeout=180)
             if p.returncode not in allowed:
                 raise ContractError("native KiCad failure: "+label+" "+str(p.returncode))

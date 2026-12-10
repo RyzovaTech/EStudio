@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from .worker import run as supervised_run
 from uuid import uuid4
 import zipfile
 
@@ -231,7 +232,7 @@ class NativeFabrication:
                  XDG_CONFIG_HOME=str(job/"config"),XDG_CACHE_HOME=str(job/"cache"))
         def run(args,label):
             with (job/(label+".log")).open("w") as log:
-                subprocess.run([str(self.cli),*args],cwd=job,env=env,stdin=subprocess.DEVNULL,
+                supervised_run([str(self.cli),*args],cwd=job,env=env,stdin=subprocess.DEVNULL,
                                stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
         files={}
         # Use plural CLI's known directory interface, one explicitly selected layer per call.
