@@ -25,4 +25,4 @@ The audit command opens an existing project database read-only, reports integrit
 
 ## Distribution boundary
 
-Private development candidate. Intended direction: open source, one-time paid official distribution, no mandatory subscription. Final license, redistribution compliance, installer, supported platform matrix, pricing and release require separate qualification and founder approval. No device flashing, purchases, manufacturing dispatch or live sales.
+Private development candidate. Intended direction: open source, one-time paid official distribution, no mandatory subscription. Original EStudio code is licensed under [MPL 2.0](LICENSE), with [explicit scope](LICENSING.md); vendored engines retain their upstream terms. Redistribution compliance, installer, supported platform matrix, pricing and release require separate qualification and founder approval. No device flashing, purchases, manufacturing dispatch or live sales.

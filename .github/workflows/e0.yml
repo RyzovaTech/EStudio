@@ -41,3 +41,12 @@ jobs:
           python-version: '3.11'
       - run: python -m unittest discover -s tests -v
       - run: python -m estudio.demo
+      - name: Verify pinned root licenses and inventory source notices
+        run: python -m scripts.e7b_license_inventory --output "$RUNNER_TEMP/estudio-source-notices.json"
+      - name: Preserve source notice inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: estudio-source-notice-inventory
+          path: ${{ runner.temp }}/estudio-source-notices.json
+          if-no-files-found: error
+          retention-days: 14
