@@ -123,3 +123,30 @@ class DurableBridgeTests(unittest.TestCase):
         self.assertIn(b"kicad_pcb",data)
         self.publish(self.stage(data))
         self.assertEqual(self.b.read("board",1),data)
+
+
+    def test_corrupt_transitive_input_blocks_publication(self):
+        self.publish(self.stage())
+        r=self.b.stage("case","enclosure","freecad",b"case",expected=0,inputs={"board":1})
+        self.publish(r)
+        later=self.b.stage("sim","simulation","ngspice",b"sim",expected=0,inputs={"case":1})
+        self.b.db.execute("UPDATE revisions SET data=? WHERE artifact='board'",(b"corrupt",))
+        with self.assertRaises(ContractError):
+            self.publish(later)
+        with self.assertRaises(ContractError):
+            self.b.stage("another","simulation","ngspice",b"x",expected=0,inputs={"case":1})
+
+    def test_committed_replay_verifies_published_bytes(self):
+        r=self.stage()
+        self.publish(r)
+        self.publish(self.stage(b"updated",1))
+        self.assertEqual(self.publish(r),1)
+        self.b.db.execute("UPDATE revisions SET data=? WHERE artifact='board' AND rev=1",(b"bad",))
+        with self.assertRaises(ContractError):
+            self.publish(r)
+
+    def test_corrupt_current_blocks_deduplication(self):
+        self.publish(self.stage())
+        self.b.db.execute("UPDATE revisions SET data=? WHERE artifact='board'",(b"bad",))
+        with self.assertRaises(ContractError):
+            self.stage(b"board",1)

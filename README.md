@@ -1,17 +1,28 @@
-# Estudio — E0 integration foundation
+# EStudio — native electronics engineering workspace
 
 **One Studio. Complete Engineering.**
 
-Estudio is a proposed local-first native electronics engineering workspace. The product combines existing specialist engines, not replacement circuit solvers, CAD tools or compilers. The value is end-to-end workflow completion, native editing continuity, version-aware data exchange and release evidence.
+EStudio combines vendored KiCad, FreeCAD, ngspice and PlatformIO Core with a local Python coordination layer. The goal is native editing continuity, revision-aware engineering workflows and validated local artifacts, not replacement CAD engines or solvers.
 
-Commercial direction: open source, paid one-time official distribution; no mandatory subscription. Final license and pricing require founder approval. Open-source redistribution rights must be respected. This private development starter is not a licensed public release.
+## Current private engineering status
 
-## What actually works in E0
-A dependency-free Python 3.11+ reference implementation of the shared revision graph. It records engine-owned artifact revisions by content hash, binds derived artifacts to exact upstream revisions, propagates staleness transitively, rejects stale inputs and dependency cycles, and reports whether requested release artifacts are current. It does not launch, modify or embed any upstream engine, write native documents, validate electrical designs, or certify fabrication. Its state is in memory; calls are synchronous and intended for one trusted coordinator. The Python reference is not a final native shell/runtime decision.
+- E1–E4: pinned upstream sources, Linux native build/workspace fixtures, durable SQLite bridge, guarded artifact transfer and board-to-mechanical Live Link controls.
+- E5: bounded native DC/RC simulation, AVR builds, ERC/DRC, pin and component comparison, shared revision workflows.
+- E6: native fabrication, assembly, mechanical and firmware candidate packages; shared source graph, electrical diagnostics and fail-closed readiness reporting. Latest E6E policy tests passed; updated native readiness integration is not yet qualified.
+- E7: production qualification in progress. Native editor integration is Linux/X11 fixture scope; most later workflow capabilities are Python adapters and test scripts, not complete user-facing controls. No general-purpose engineering suite or physical manufacturing authorization.
+
+## Developer checks
+
+Requires Python 3.11+ and the repository's actual vendored source tree for fixture tests.
 
 ```sh
 python -m unittest discover -s tests -v
 python -m estudio.demo
+python -m estudio.audit /path/to/project.sqlite
 ```
 
-See [architecture and milestones](docs/architecture.md) and [upstream candidates](docs/upstreams.md). No upstream sources are bundled or licensed by this starter. Do not publish, enable payment, flash devices or dispatch manufacturing jobs until independently approved.
+The audit command opens an existing project database read-only, reports integrity and stale state separately, and exits nonzero for integrity failures. It does not repair data or certify engineering safety. Native qualification workflows and engine build recipes live in `.github/workflows/` and `scripts/`. See [architecture](docs/architecture.md), [upstreams](docs/upstreams.md) and [E7A audit](docs/e7a-audit.md).
+
+## Distribution boundary
+
+Private development candidate. Intended direction: open source, one-time paid official distribution, no mandatory subscription. Final license, redistribution compliance, installer, supported platform matrix, pricing and release require separate qualification and founder approval. No device flashing, purchases, manufacturing dispatch or live sales.

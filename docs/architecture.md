@@ -23,4 +23,4 @@ Reference: RyzovaTech/Mosaic `docs/integration.md` — independent native docume
 | E7 | Native UX/performance and fault recovery across supported OS, independent engineer pilot, compliance and signed reproducible packaging |
 | E8 | Founder-approved one-time paid official distribution, open-source license compliance and support/update terms |
 
-E0 reference implementation passes only in-memory metadata tests, not E1–E8. Real transactions require durable journal, isolated staging, rollback/recovery, bounded messages and concurrency handling. No native or physical qualification claimed.
+The E0 in-memory reference remains a separate contract example. E1–E6 have since added bounded native Linux fixtures and a durable journal; see the individual milestone documents and E7A audit for exact qualification limits. Current engineering evidence is not general production or physical qualification.
