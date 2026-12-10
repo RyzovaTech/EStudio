@@ -123,6 +123,8 @@ class Bridge:
             raise ContractError("revision conflict")
         if current and current["kind"] != kind:
             raise ContractError("artifact type/owner conflict")
+        if current:
+            self.read(artifact, current["rev"])
         pending = list(inputs.items())
         seen = set()
         while pending:
@@ -133,6 +135,7 @@ class Bridge:
             if row is None or row["rev"] != rev:
                 raise ContractError("missing or stale input: " + key)
             if (key, rev) not in seen:
+                self.read(key, rev)
                 seen.add((key, rev))
                 pending.extend(json.loads(row["inputs"]).items())
         return current
@@ -179,7 +182,19 @@ class Bridge:
             if digest(row["data"]) != row["digest"]:
                 raise ContractError("payload integrity failure")
             if row["state"] == "committed":
-                return row["result_rev"]
+                # Replay is a historical acknowledgement, not a freshness claim.
+                # Verify the original published revision instead of trusting its number.
+                result = row["result_rev"]
+                revision(result, 1)
+                published = self.db.execute(
+                    "SELECT kind,digest,inputs FROM revisions WHERE artifact=? AND rev=?",
+                    (row["artifact"],result)).fetchone()
+                if (result not in (row["expected"],row["expected"]+1)
+                        or published is None or published["kind"]!=row["kind"]
+                        or published["digest"]!=row["digest"] or published["inputs"]!=row["inputs"]
+                        or self.read(row["artifact"],result)!=row["data"]):
+                    raise ContractError("committed acknowledgement integrity failure")
+                return result
             if row["state"] != "staged":
                 raise ContractError("transfer not staged")
             current = self.dependencies(row["artifact"],row["kind"],row["expected"],inputs)
