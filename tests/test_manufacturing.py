@@ -129,3 +129,97 @@ class ManufacturingTests(unittest.TestCase):
             self.b.approve(r.tx,r.approval)
         with self.assertRaises(ContractError):
             self.stage()
+
+
+    def test_readiness_requires_approved_exact_candidate(self):
+        from estudio import readiness
+        r,_=self.stage()
+        candidate=("candidate",1,r.digest)
+        with self.assertRaises(ContractError):
+            readiness.stage_report(self.b,self.refs,candidate,{},"review",0,box=self.box,fw=self.fw)
+        self.b.approve(r.tx,r.approval)
+        report,meta=readiness.stage_report(self.b,self.refs,candidate,{},"review",0,box=self.box,fw=self.fw)
+        self.assertEqual(meta["gates"]["package_integrity"]["status"],"pass")
+        self.assertEqual(meta["gates"]["electrical_rules"]["status"],"blocked")
+        self.assertEqual(set(meta["blockers"]),set(readiness.REQUIRED)|{"electrical_rules"})
+        self.assertFalse(meta["manufacturing_authorized"])
+        ref=("review",1,report.digest)
+        def export():
+            return readiness.export_report(self.b,self.root,"review.json",self.refs,candidate,{},ref,
+                                           box=self.box,fw=self.fw)
+        with self.assertRaises(ContractError):
+            export()
+        self.b.approve(report.tx,report.approval)
+        export()
+        export()
+        self.assertEqual(json.loads((self.root/"review.json").read_bytes()),meta)
+
+    def test_readiness_submissions_never_clear_external_gates(self):
+        from estudio import readiness
+        r,_=self.stage()
+        self.b.approve(r.tx,r.approval)
+        candidate=("candidate",1,r.digest)
+        evidence={}
+        for gate in readiness.REQUIRED:
+            e=readiness.submit_evidence(self.b,self.refs,candidate,"e-"+gate,0,box=self.box,fw=self.fw,
+                                        gate=gate,reviewer="claimed-reviewer",payload=b'{"pass":true}')
+            with self.assertRaises(ContractError):
+                readiness.stage_report(self.b,self.refs,candidate,{gate:(e.artifact,1,e.digest)},
+                                       "review",0,box=self.box,fw=self.fw)
+            self.b.approve(e.tx,e.approval)
+            evidence[gate]=(e.artifact,1,e.digest)
+        r,meta=readiness.stage_report(self.b,self.refs,candidate,evidence,"review",0,box=self.box,fw=self.fw)
+        self.b.approve(r.tx,r.approval)
+        self.assertTrue(all(meta["gates"][gate]["status"]=="submitted-unverified" for gate in evidence))
+        self.assertEqual(meta["state"],"blocked")
+        self.assertFalse(meta["manufacturing_authorized"])
+
+    def test_readiness_rejects_wrong_gate_and_changed_evidence(self):
+        from estudio import readiness
+        r,_=self.stage()
+        self.b.approve(r.tx,r.approval)
+        candidate=("candidate",1,r.digest)
+        def submit(expected,payload):
+            return readiness.submit_evidence(self.b,self.refs,candidate,"evidence",expected,
+                                             box=self.box,fw=self.fw,gate="cam_geometry",
+                                             reviewer="reviewer",payload=payload)
+        e=submit(0,b"first")
+        self.b.approve(e.tx,e.approval)
+        evidence={"cam_geometry":("evidence",1,e.digest)}
+        with self.assertRaises(ContractError):
+            readiness.stage_report(self.b,self.refs,candidate,{"mechanical_fit":evidence["cam_geometry"]},
+                                   "review",0,box=self.box,fw=self.fw)
+        r,_=readiness.stage_report(self.b,self.refs,candidate,evidence,"review",0,box=self.box,fw=self.fw)
+        changed=submit(1,b"second")
+        self.b.approve(changed.tx,changed.approval)
+        with self.assertRaises(ContractError):
+            self.b.approve(r.tx,r.approval)
+
+    def test_readiness_stale_plan_blocks_export(self):
+        from estudio import readiness
+        r,_=self.stage()
+        self.b.approve(r.tx,r.approval)
+        candidate=("candidate",1,r.digest)
+        report,_=readiness.stage_report(self.b,self.refs,candidate,{},"review",0,box=self.box,fw=self.fw)
+        self.b.approve(report.tx,report.approval)
+        changed=self.b.stage("design","design-review","estudio",b"changed plan",expected=1)
+        self.b.approve(changed.tx,changed.approval)
+        with self.assertRaises(ContractError):
+            readiness.export_report(self.b,self.root,"stale.json",self.refs,candidate,{},
+                                    ("review",1,report.digest),box=self.box,fw=self.fw)
+        self.assertFalse((self.root/"stale.json").exists())
+
+    def test_readiness_rejects_tampered_evidence(self):
+        from estudio import readiness
+        r,_=self.stage()
+        self.b.approve(r.tx,r.approval)
+        candidate=("candidate",1,r.digest)
+        raw=readiness.evidence_bytes(candidate,"cam_geometry","reviewer",b"data")
+        obj=json.loads(raw)
+        obj["verification"]="verified"
+        e=self.b.stage("fake","manufacturing-evidence","estudio",encode(obj).encode(),
+                       expected=0,inputs={"candidate":1})
+        self.b.approve(e.tx,e.approval)
+        with self.assertRaises(ContractError):
+            readiness.stage_report(self.b,self.refs,candidate,{"cam_geometry":("fake",1,e.digest)},
+                                   "review",0,box=self.box,fw=self.fw)

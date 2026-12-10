@@ -21,6 +21,7 @@ KINDS = {
     "kicad-project": "kicad", "electrical-report": "estudio",
     "interface-review": "estudio", "interface-result": "estudio",
     "fabrication-bundle": "estudio", "assembly-bundle": "estudio", "mechanical-bundle": "estudio", "manufacturing-bundle": "estudio",
+    "readiness-report": "estudio", "manufacturing-evidence": "estudio",
 }
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
 
