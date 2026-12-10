@@ -14,7 +14,9 @@ from .workspace_service import Workspace,ACTIONS
 
 DEFAULTS={"path":"board.kicad_pcb","volts":"10","upper":"1000","lower":"1000",
           "fixture":"1","width":"40","depth":"25","height":"3","origin":"100,80",
-          "bounds":"0,40,-25,0","thickness":"1.6","clearance":"2"}
+          "bounds":"0,40,-25,0","thickness":"1.6","clearance":"2",
+          "board_path":"board.kicad_pcb","schematic_path":"board.kicad_sch",
+          "project_path":"board.kicad_pro","model_path":"part.FCStd","output":"candidate.zip"}
 
 
 class WorkspacePanel(ttk.Frame):
@@ -26,6 +28,7 @@ class WorkspacePanel(ttk.Frame):
         self.closed=False
         self.snapshot={"artifacts":[],"pending":[]}
         self.last_error=None
+        self.review_details={}
         self.action=tk.StringVar(value=ACTIONS[0])
         self.status=tk.StringVar(value="Trusted local files only. No hardware or manufacturing authorization.")
         ttk.Label(self,text="EStudio | Engineering workspace",font=("TkDefaultFont",16,"bold")).pack(anchor="w")
@@ -42,9 +45,9 @@ class WorkspacePanel(ttk.Frame):
             self.fields[key]=v
             row=ttk.Frame(left)
             row.pack(fill="x")
-            ttk.Label(row,text=key,width=11).pack(side="left")
+            ttk.Label(row,text=key,width=16).pack(side="left")
             ttk.Entry(row,textvariable=v,width=24).pack(side="left")
-        self.stage_button=ttk.Button(left,text="Stage operation",command=self.stage)
+        self.stage_button=ttk.Button(left,text="Run selected operation",command=self.stage)
         self.stage_button.pack(fill="x",pady=4)
         self.refresh_button=ttk.Button(left,text="Refresh project",command=self.refresh)
         self.refresh_button.pack(fill="x")
@@ -80,7 +83,8 @@ class WorkspacePanel(ttk.Frame):
     def show_receipt(self):
         index=self.pending.current()
         if 0<=index<len(self.snapshot["pending"]):
-            self.text(json.dumps(self.snapshot["pending"][index],indent=2))
+            r=self.snapshot["pending"][index]
+            self.text(json.dumps({"receipt":r,"operation_details":self.review_details.get(r["tx"])},indent=2,default=str))
         self.controls()
 
     def controls(self):
@@ -107,6 +111,10 @@ class WorkspacePanel(ttk.Frame):
         try:
             result,snapshot=self.future.result()
             self.snapshot=snapshot
+            if isinstance(result,dict) and "receipt" in result:
+                self.review_details={result["receipt"]:result.get("details")}
+            elif not snapshot["pending"]:
+                self.review_details={}
             for item in self.tree.get_children():
                 self.tree.delete(item)
             for item in snapshot["artifacts"]:
@@ -159,7 +167,7 @@ def main():
     controller=Workspace(a.project,kicad=a.kicad,freecad=a.freecad,ngspice=a.ngspice,pio=a.pio,core=a.core)
     root=tk.Tk()
     root.title("EStudio — private engineering candidate")
-    root.geometry("1120x760")
+    root.geometry("1200x850")
     panel=WorkspacePanel(root,controller)
     panel.pack(fill="both",expand=True)
     root.protocol("WM_DELETE_WINDOW",lambda:root.destroy() if panel.shutdown() else None)
