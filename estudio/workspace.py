@@ -1,0 +1,170 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MPL-2.0
+
+"""E7C local Tk workspace. Native operations run off the event thread."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk
+from .workspace_service import Workspace,ACTIONS
+
+DEFAULTS={"path":"board.kicad_pcb","volts":"10","upper":"1000","lower":"1000",
+          "fixture":"1","width":"40","depth":"25","height":"3","origin":"100,80",
+          "bounds":"0,40,-25,0","thickness":"1.6","clearance":"2"}
+
+
+class WorkspacePanel(ttk.Frame):
+    def __init__(self,parent,controller):
+        super().__init__(parent,padding=12)
+        self.controller=controller
+        self.pool=ThreadPoolExecutor(max_workers=1)
+        self.future=None
+        self.closed=False
+        self.snapshot={"artifacts":[],"pending":[]}
+        self.last_error=None
+        self.action=tk.StringVar(value=ACTIONS[0])
+        self.status=tk.StringVar(value="Trusted local files only. No hardware or manufacturing authorization.")
+        ttk.Label(self,text="EStudio | Engineering workspace",font=("TkDefaultFont",16,"bold")).pack(anchor="w")
+        ttk.Label(self,textvariable=self.status,wraplength=900).pack(anchor="w",pady=4)
+        body=ttk.Frame(self)
+        body.pack(fill="both",expand=True)
+        left=ttk.Frame(body,padding=5)
+        left.pack(side="left",fill="y")
+        ttk.Label(left,text="Bounded native workflow").pack(anchor="w")
+        ttk.Combobox(left,textvariable=self.action,values=ACTIONS,state="readonly",width=26).pack(fill="x")
+        self.fields={}
+        for key,value in DEFAULTS.items():
+            v=tk.StringVar(value=value)
+            self.fields[key]=v
+            row=ttk.Frame(left)
+            row.pack(fill="x")
+            ttk.Label(row,text=key,width=11).pack(side="left")
+            ttk.Entry(row,textvariable=v,width=24).pack(side="left")
+        self.stage_button=ttk.Button(left,text="Stage operation",command=self.stage)
+        self.stage_button.pack(fill="x",pady=4)
+        self.refresh_button=ttk.Button(left,text="Refresh project",command=self.refresh)
+        self.refresh_button.pack(fill="x")
+        right=ttk.Frame(body,padding=5)
+        right.pack(side="left",fill="both",expand=True)
+        self.tree=ttk.Treeview(right,columns=("kind","rev","state"),show="tree headings",height=10)
+        self.tree.heading("#0",text="Artifact")
+        for k in ("kind","rev","state"):
+            self.tree.heading(k,text=k)
+            self.tree.column(k,width=100)
+        self.tree.pack(fill="both",expand=True)
+        ttk.Label(right,text="Select pending receipt; review exact SHA-256 and dependencies").pack(anchor="w")
+        self.pending=ttk.Combobox(right,state="readonly")
+        self.pending.pack(fill="x")
+        self.pending.bind("<<ComboboxSelected>>",lambda event:self.show_receipt())
+        self.details=tk.Text(right,height=12,wrap="word")
+        self.details.pack(fill="both",expand=True)
+        self.details.configure(state="disabled")
+        buttons=ttk.Frame(right)
+        buttons.pack(fill="x")
+        self.approve_button=ttk.Button(buttons,text="Approve exact receipt",command=lambda:self.decide(True))
+        self.cancel_button=ttk.Button(buttons,text="Reject receipt",command=lambda:self.decide(False))
+        self.approve_button.pack(side="left")
+        self.cancel_button.pack(side="left")
+        self.refresh()
+
+    def text(self,value):
+        self.details.configure(state="normal")
+        self.details.delete("1.0","end")
+        self.details.insert("1.0",value)
+        self.details.configure(state="disabled")
+
+    def show_receipt(self):
+        index=self.pending.current()
+        if 0<=index<len(self.snapshot["pending"]):
+            self.text(json.dumps(self.snapshot["pending"][index],indent=2))
+        self.controls()
+
+    def controls(self):
+        idle=self.future is None and not self.closed
+        selected=0<=self.pending.current()<len(self.snapshot["pending"])
+        for button,enabled in ((self.stage_button,idle and not self.snapshot["pending"]),
+                               (self.refresh_button,idle),(self.approve_button,idle and selected),
+                               (self.cancel_button,idle and selected)):
+            button.configure(state="normal" if enabled else "disabled")
+
+    def submit(self,fn):
+        if self.future is not None or self.closed:
+            return
+        self.last_error=None
+        self.status.set("Working on exact saved inputs...")
+        self.future=self.pool.submit(fn)
+        self.controls()
+        self.after(50,self.poll)
+
+    def poll(self):
+        if not self.future.done():
+            self.after(50,self.poll)
+            return
+        try:
+            result,snapshot=self.future.result()
+            self.snapshot=snapshot
+            for item in self.tree.get_children():
+                self.tree.delete(item)
+            for item in snapshot["artifacts"]:
+                self.tree.insert("","end",text=item["id"],values=(item["kind"],item["revision"],item["state"]))
+            self.pending["values"]=[r["id"]+" | "+r["tx"] for r in snapshot["pending"]]
+            self.pending.set("")
+            if snapshot["pending"]:
+                self.pending.current(0)
+                self.show_receipt()
+            else:
+                self.text(json.dumps(result,indent=2,default=str) if result is not None else "")
+            self.status.set("Complete. Approval is not manufacturing clearance.")
+        except Exception as exc:
+            self.last_error=str(exc)
+            self.status.set("Rejected: "+self.last_error)
+        finally:
+            self.future=None
+            self.controls()
+
+    def refresh(self):
+        self.submit(lambda:(None,self.controller.inspect()))
+
+    def stage(self):
+        action=self.action.get()
+        params={k:v.get() for k,v in self.fields.items()}
+        self.submit(lambda:(self.controller.stage(action,params),self.controller.inspect()))
+
+    def decide(self,accept):
+        idx=self.pending.current()
+        if not 0<=idx<len(self.snapshot["pending"]):
+            return
+        r=dict(self.snapshot["pending"][idx])
+        self.submit(lambda:(self.controller.decide(r["tx"],r["approval"],accept),self.controller.inspect()))
+
+    def shutdown(self):
+        if self.future is not None:
+            self.status.set("Finish the current operation before closing.")
+            return False
+        self.closed=True
+        self.pool.shutdown(wait=True)
+        return True
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("project",type=Path)
+    for name in ("kicad","freecad","ngspice","pio","core"):
+        p.add_argument("--"+name,type=Path)
+    a=p.parse_args()
+    controller=Workspace(a.project,kicad=a.kicad,freecad=a.freecad,ngspice=a.ngspice,pio=a.pio,core=a.core)
+    root=tk.Tk()
+    root.title("EStudio — private engineering candidate")
+    root.geometry("1120x760")
+    panel=WorkspacePanel(root,controller)
+    panel.pack(fill="both",expand=True)
+    root.protocol("WM_DELETE_WINDOW",lambda:root.destroy() if panel.shutdown() else None)
+    root.mainloop()
+
+
+if __name__=="__main__":
+    main()

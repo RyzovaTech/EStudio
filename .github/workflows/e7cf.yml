@@ -1,0 +1,164 @@
+name: E7C-F private production qualification
+on:
+  push:
+    branches: ['engineering/e7c-f-*']
+    paths: ['estudio/**','tests/**','scripts/**','.github/workflows/e7cf.yml','apps/**','upstream/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-candidate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout exact event commit with matching Git object format
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Supply credentials only to fetch; never persist them in the repo.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if ! git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_TOKEN auth
+          actual="$(git rev-parse FETCH_HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Fetched commit does not match event commit"; exit 1
+          fi
+          git checkout --detach "$actual"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
+      - name: Build verified ngspice and PlatformIO once
+        run: |
+          set -euo pipefail
+          python3 scripts/e1b_prepare.py ngspice "$RUNNER_TEMP/upstream-ngspice" "$RUNNER_TEMP/evidence/ngspice/source-provenance.json"
+          bash scripts/e1_build.sh ngspice "$RUNNER_TEMP/upstream-ngspice" "$RUNNER_TEMP/evidence/ngspice"
+          test -x "$RUNNER_TEMP/evidence/ngspice/install/bin/ngspice"
+          rm -rf "$RUNNER_TEMP/evidence/ngspice/build" "$RUNNER_TEMP/upstream-ngspice"
+          python3 scripts/e1b_prepare.py platformio "$RUNNER_TEMP/upstream-platformio" "$RUNNER_TEMP/evidence/pio/source-provenance.json"
+          bash scripts/e1_build.sh platformio "$RUNNER_TEMP/upstream-platformio" "$RUNNER_TEMP/evidence/pio"
+          rm -rf "$RUNNER_TEMP/upstream-platformio"
+      - name: Materialize both verified engine source trees
+        run: |
+          set -euo pipefail
+          python3 scripts/e1b_prepare.py kicad "$RUNNER_TEMP/upstream-kicad" "$RUNNER_TEMP/evidence/build/source-provenance.json"
+          python3 scripts/e1b_prepare.py freecad "$RUNNER_TEMP/upstream-freecad" "$RUNNER_TEMP/evidence/freecad/build/source-provenance.json"
+      - name: Derive exact compiler cache keys
+        id: keys
+        run: |
+          set -euo pipefail
+          recipe="$(sha256sum scripts/e1_build.sh scripts/e1b_prepare.py | sha256sum | cut -d' ' -f1)"
+          image="$(printf '%s' "${ImageOS:-ubuntu26}-${ImageVersion:-unknown}" | sha256sum | cut -d' ' -f1)"
+          for engine in kicad freecad; do
+            tree="$(git rev-parse "HEAD:apps/$engine")"
+            echo "$engine=e2-ccache-v1-$engine-${{ runner.os }}-${{ runner.arch }}-$tree-$recipe-$image" >> "$GITHUB_OUTPUT"
+          done
+          echo "ESTUDIO_CCACHE_DIR=$RUNNER_TEMP/estudio-ccache" >> "$GITHUB_ENV"
+      - name: Restore KiCad compiler cache
+        id: kicad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.kicad }}
+      - name: Build install and smoke-test vendored KiCad
+        id: kicad-build
+        run: bash scripts/e1_build.sh kicad "$RUNNER_TEMP/upstream-kicad" "$RUNNER_TEMP/evidence/build"
+      - name: Save KiCad compiler cache
+        if: steps.kicad-build.outcome == 'success' && steps.kicad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.kicad }}
+      - name: Reclaim KiCad build intermediates only
+        run: |
+          set -euo pipefail
+          test -x "$RUNNER_TEMP/evidence/build/install/bin/pcbnew"
+          rm -rf "$RUNNER_TEMP/evidence/build/build" "$RUNNER_TEMP/estudio-ccache"
+          df -h "$RUNNER_TEMP"
+      - name: Set up pinned FreeCAD Pixi environment
+        uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e
+        with:
+          pixi-version: v0.82.1
+          working-directory: ${{ runner.temp }}/upstream-freecad
+          locked: true
+          cache: false
+      - name: Restore FreeCAD compiler cache
+        id: freecad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.freecad }}
+      - name: Build install and smoke-test vendored FreeCAD
+        id: freecad-build
+        run: bash scripts/e1_build.sh freecad "$RUNNER_TEMP/upstream-freecad" "$RUNNER_TEMP/evidence/freecad/build"
+      - name: Save FreeCAD compiler cache
+        if: steps.freecad-build.outcome == 'success' && steps.freecad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.freecad }}
+      - name: Install native X11 prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri python3-tk python3-xlib xdotool x11-utils
+      - name: Reclaim compiler cache after successful native builds
+        run: rm -rf "$RUNNER_TEMP/estudio-ccache"
+      - name: Native editor and Live Link regression
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 -m scripts.e4c_workspace --root "$RUNNER_TEMP/e4c" --kicad-source "$RUNNER_TEMP/upstream-kicad" --kicad-build "$RUNNER_TEMP/evidence/build" --freecad-source "$RUNNER_TEMP/upstream-freecad" --freecad-build "$RUNNER_TEMP/evidence/freecad/build"
+      - name: Native electrical interface regression
+        run: xvfb-run -a python3 -m scripts.e5f2_interface --root "$RUNNER_TEMP/e5f2" --kicad-install "$RUNNER_TEMP/evidence/build/install" --ngspice "$RUNNER_TEMP/evidence/ngspice/install/bin/ngspice" --pio "$RUNNER_TEMP/evidence/pio/venv/bin/pio" --core-dir "$RUNNER_TEMP/evidence/pio/pio-home"
+      - name: Native manufacturing and readiness regression
+        run: xvfb-run -a python3 -m scripts.e6d_manufacturing --root "$RUNNER_TEMP/e6d" --kicad-install "$RUNNER_TEMP/evidence/build/install" --kicad-source "$RUNNER_TEMP/upstream-kicad" --freecad-source "$RUNNER_TEMP/upstream-freecad" --pio "$RUNNER_TEMP/evidence/pio/venv/bin/pio" --core-dir "$RUNNER_TEMP/evidence/pio/pio-home"
+      - name: Build and install private coordinator kit
+        run: |
+          set -euo pipefail
+          python3 -m scripts.e7_package build --root . --output "$RUNNER_TEMP/coordinator.zip" --commit "$GITHUB_SHA" > "$RUNNER_TEMP/coordinator.sha256"
+          python3 -m scripts.e7_package install "$RUNNER_TEMP/coordinator.zip" "$RUNNER_TEMP/installed" --sha256 "$(cat "$RUNNER_TEMP/coordinator.sha256")"
+          cp scripts/e7_package.py "$RUNNER_TEMP/install-coordinator.py"
+          cd "$RUNNER_TEMP/installed"
+          /usr/bin/python3 -m estudio.demo
+          /usr/bin/python3 -m estudio.workspace --help
+      - name: Native GUI controls from installed coordinator
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/installed" xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/scripts/e7cf_ui.py" --root "$RUNNER_TEMP/e7ui" --ngspice "$RUNNER_TEMP/evidence/ngspice/install/bin/ngspice" --pio "$RUNNER_TEMP/evidence/pio/venv/bin/pio" --core "$RUNNER_TEMP/evidence/pio/pio-home"
+      - name: Measure durable project operations
+        run: python3 -m estudio.performance --root "$RUNNER_TEMP" --output "$RUNNER_TEMP/performance.json"
+      - name: Preserve private qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e7cf-private-candidate-evidence
+          path: |
+            ${{ runner.temp }}/coordinator.zip
+            ${{ runner.temp }}/coordinator.sha256
+            ${{ runner.temp }}/install-coordinator.py
+            ${{ runner.temp }}/performance.json
+            ${{ runner.temp }}/e7ui/ui-proof.json
+            ${{ runner.temp }}/e7ui/sim-*/*.log
+            ${{ runner.temp }}/e7ui/fw-*/*.log
+            ${{ runner.temp }}/e4c/evidence/
+            ${{ runner.temp }}/e5f2/*.json
+            ${{ runner.temp }}/e5f2/*.log
+            ${{ runner.temp }}/e6d/*.json
+            ${{ runner.temp }}/e6d/*.zip
+            ${{ runner.temp }}/e6d/*/*.log
+            ${{ runner.temp }}/evidence/**/source-provenance.json
+            ${{ runner.temp }}/evidence/**/system-packages.tsv
+            ${{ runner.temp }}/evidence/**/pixi-packages.json
+            ${{ runner.temp }}/evidence/**/python-dependencies.txt
+            ${{ runner.temp }}/evidence/**/build.log
+          if-no-files-found: warn
+          retention-days: 14
