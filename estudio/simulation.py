@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+from .worker import run as supervised_run
 from uuid import uuid4
 
 from .bridge import digest, identity, revision
@@ -111,7 +112,7 @@ class NativeSimulation:
             env=os.environ.copy()
             env.update({"HOME":str(path),"XDG_CONFIG_HOME":str(path),"LC_ALL":"C"})
             with (path/"ngspice.log").open("w") as log:
-                proc=subprocess.run([str(self.exe),"-n","-b","input.cir"],cwd=path,env=env,
+                proc=supervised_run([str(self.exe),"-n","-b","input.cir"],cwd=path,env=env,
                                     stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=60)
             if proc.returncode:
                 raise ContractError("native ngspice failed: "+str(proc.returncode))

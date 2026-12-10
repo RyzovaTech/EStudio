@@ -164,6 +164,9 @@ class Bridge:
                             (tx,approval,artifact,kind,expected,checksum,encode(inputs),content))
             if on_stage is not None:
                 on_stage(self,tx)
+            hook=getattr(self,'workspace_stage_hook',None)
+            if hook is not None:
+                hook(self,tx)
         return Receipt(tx,approval,artifact,kind,expected,checksum)
 
     def lookup(self, tx):

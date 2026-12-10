@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+from .worker import run as supervised_run
 from uuid import uuid4
 
 from .bridge import digest, identity, revision
@@ -64,7 +65,7 @@ def link_status(bridge, board, step, model):
 
 def run(argv, cwd, env, log, timeout=240):
     with log.open("w") as out:
-        result=subprocess.run(argv,cwd=cwd,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=timeout)
+        result=supervised_run(argv,cwd=cwd,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"native engine exit {result.returncode}: {log.read_text(errors='replace')[-5000:]}")
 

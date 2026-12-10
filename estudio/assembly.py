@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import os
 from pathlib import Path
 import subprocess
+from .worker import run as supervised_run
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 import zipfile
@@ -217,7 +218,7 @@ class NativeAssembly:
                  XDG_CONFIG_HOME=str(job/"config"),XDG_CACHE_HOME=str(job/"cache"))
         def run(args,name):
             with (job/(name+".log")).open("w") as log:
-                subprocess.run([str(self.cli),*args],cwd=job,env=env,stdin=subprocess.DEVNULL,
+                supervised_run([str(self.cli),*args],cwd=job,env=env,stdin=subprocess.DEVNULL,
                                stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
         run(["sch","export","bom","--fields","Reference,Value,Footprint,QUANTITY",
              "--labels","Refs,Value,Footprint,Qty","--exclude-dnp","-o","bom.csv",NAMES["schematic"]],"bom")

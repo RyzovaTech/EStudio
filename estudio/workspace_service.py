@@ -17,7 +17,7 @@ from .fabrication import NativeFabrication
 from .assembly import NativeAssembly
 from .mechanical import BoxReview,NativeMechanical
 from .native_link import NativeLink,GeometryReview
-from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical,freshness
+from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical,freshness,preview,worker
 
 IMPORTS={"board":("pcb",".kicad_pcb"),"schematic":("schematic",".kicad_sch"),
          "project":("kicad-project",".kicad_pro"),"part":("enclosure",".FCStd"),"model":("enclosure",".FCStd")}
@@ -37,6 +37,7 @@ class Workspace:
         self.kicad,self.freecad,self.ngspice,self.pio,self.core=kicad,freecad,ngspice,pio,core
         with Bridge(self.db) as b,b.atomic():
             freshness.initialize(b)
+            preview.initialize(b)
 
     @staticmethod
     def journal_ref(b,key,kind=None):
@@ -83,8 +84,16 @@ class Workspace:
                                   affected_by=sorted({v.get("path",v["artifact"]) for v in bad})))
             pending=[]
             for r in b.pending():
+                row=b.lookup(r.tx)
+                try:
+                    review=preview.load(b,row)
+                    error=None
+                except ContractError as exc:
+                    review=None
+                    error=str(exc)
                 pending.append(dict(tx=r.tx,approval=r.approval,id=r.artifact,kind=r.kind,
-                                    expected=r.expected,sha256=r.digest,inputs=json.loads(b.lookup(r.tx)["inputs"])))
+                                    expected=r.expected,sha256=r.digest,inputs=json.loads(row["inputs"]),
+                                    preview=review,preview_error=error))
             return {"artifacts":items,"pending":pending,"impact":{k:sorted(v) for k,v in sorted(impact.items())},
                     "freshness_scope":"saved disk bytes only; refresh or run an operation to recheck",
                     "manufacturing_authorized":False}
@@ -189,10 +198,26 @@ class Workspace:
             return manufacturing.export_candidate(b,self.root,name,graph,*ref,box=box,fw=fw)
         return readiness.export_report(b,self.root,name,graph,self.ref(b,"candidate"),{},ref,box=box,fw=fw)
 
-    def stage(self,action,params):
+    def stage(self,action,params,*,job=None):
+        if action.startswith("export-"):
+            # Local export remains synchronous and non-cancellable once started.
+            return self._stage(action,params)
+        job=job or worker.Job()
+        job.check()
+        worker.storage(self.root)
+        with worker.activate(job):
+            return self._stage(action,params)
+
+    def _stage(self,action,params):
         if action not in ACTIONS:
             raise ContractError("unsupported action")
         with Bridge(self.db) as b:
+            def capture(journal,tx):
+                job=worker.ACTIVE.get()
+                if job is not None:
+                    job.check()
+                preview.attach(journal,tx)
+            b.workspace_stage_hook=capture
             if b.pending():
                 raise ContractError("resolve staged receipts first")
             def put(key,kind,raw,paths=None):
@@ -277,6 +302,9 @@ class Workspace:
             if row["approval"]!=approval or row["state"]!="staged":
                 raise ContractError("receipt no longer staged or changed")
             if accept:
-                return b.approve(tx,approval,on_approve=lambda journal,receipt,rev:freshness.approve_context(journal,self.root,receipt,rev))
+                def verify(journal,receipt,rev):
+                    freshness.approve_context(journal,self.root,receipt,rev)
+                    preview.load(journal,receipt)
+                return b.approve(tx,approval,on_approve=verify)
             b.cancel(tx)
             return "rejected"
