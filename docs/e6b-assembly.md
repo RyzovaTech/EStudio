@@ -1,0 +1,5 @@
+# E6B — native assembly candidate
+
+Use the verified vendored KiCad CLI to export an ungrouped BOM, SMD placement CSV and schematic XML. Independently compare component identities, values, footprints, connected pin groups, placement inventory, absolute millimetre coordinates (negative Y), rotation modulo 360 and board side against saved PCB and reference netlist. Test-point placement exclusions remain explicit. The native fixture has nine BOM references and five placed components; changing a footprint coordinate must change placement but not the BOM. Bind exact source revisions and output hashes to an approved local ZIP candidate. Reject stale/unapproved exports and preserve no-overwrite behavior. E5F.1 and E6A regressions run in the same KiCad compilation cycle.
+
+Bounded flat default-population SMD fixture only. No manufacturer-specific centroid/orientation conventions, feeder data, approved parts sourcing, variant qualification, physical assembly, manufacturing clearance or dispatch. Native CI pending.
