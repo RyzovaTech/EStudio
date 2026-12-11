@@ -34,6 +34,7 @@ class Job:
         self.cancelled=threading.Event()
         self.started=time.monotonic()
         self.command=None
+        self.lock_fd=None
     def cancel(self):
         self.cancelled.set()
     def check(self):
@@ -96,12 +97,18 @@ def run(argv,*,cwd,env,timeout,check=False,stdin=None,stdout=None,stderr=None):
     # when the adapter simply copied the parent environment.
     if clean.get("LD_LIBRARY_PATH")==os.environ.get("LD_LIBRARY_PATH"):
         clean.pop("LD_LIBRARY_PATH",None)
-    launcher=[sys.executable,"-I",str(Path(__file__).with_name("worker_exec.py")),str(timeout),*argv]
+    read_fd,write_fd=os.pipe()
+    launcher=[sys.executable,"-I",str(Path(__file__).with_name("worker_guardian.py")),str(read_fd),str(timeout),*argv]
     job.command=Path(argv[0]).name
-    proc=subprocess.Popen(launcher,cwd=cwd,env=clean,stdin=subprocess.DEVNULL,
-                          stdout=stdout,stderr=stderr,start_new_session=True,close_fds=True)
-    deadline=time.monotonic()+timeout
+    proc=None
     try:
+        inherited=(read_fd,) if job.lock_fd is None else (read_fd,job.lock_fd)
+        proc=subprocess.Popen(launcher,cwd=cwd,env=clean,stdin=subprocess.DEVNULL,
+                              stdout=stdout,stderr=stderr,start_new_session=True,close_fds=True,
+                              pass_fds=inherited)
+        os.close(read_fd)
+        read_fd=None
+        deadline=time.monotonic()+timeout
         while True:
             job.check()
             remaining=deadline-time.monotonic()
@@ -113,9 +120,27 @@ def run(argv,*,cwd,env,timeout,check=False,stdin=None,stdout=None,stderr=None):
             except subprocess.TimeoutExpired:
                 pass
         job.check()
+        if code==125:
+            raise ContractError("native guardian stopped operation")
         if check and code:
             raise subprocess.CalledProcessError(code,argv)
         return subprocess.CompletedProcess(argv,code)
     finally:
-        terminate(proc)
+        # EOF is also delivered when the coordinator is killed or crashes.
+        # Do not kill the guardian before it has cleaned its child group.
+        os.close(write_fd)
+        if read_fd is not None:
+            os.close(read_fd)
+        if proc is not None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    # Retain its inherited project lock until it exits.
+                    # No unsafe PID-based cleanup on restart.
+                    job.command=None
+                    raise ContractError("native guardian unresponsive; project remains locked")
         job.command=None

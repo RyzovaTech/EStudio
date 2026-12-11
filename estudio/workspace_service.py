@@ -17,7 +17,7 @@ from .fabrication import NativeFabrication
 from .assembly import NativeAssembly
 from .mechanical import BoxReview,NativeMechanical
 from .native_link import NativeLink,GeometryReview
-from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical,freshness,preview,worker
+from . import manufacturing,readiness,firmware_bundle,fabrication,assembly,mechanical,freshness,preview,worker,lifecycle
 
 IMPORTS={"board":("pcb",".kicad_pcb"),"schematic":("schematic",".kicad_sch"),
          "project":("kicad-project",".kicad_pro"),"part":("enclosure",".FCStd"),"model":("enclosure",".FCStd")}
@@ -35,9 +35,11 @@ class Workspace:
             raise ContractError("existing trusted project directory required")
         self.db=self.root/"project.sqlite"
         self.kicad,self.freecad,self.ngspice,self.pio,self.core=kicad,freecad,ngspice,pio,core
-        with Bridge(self.db) as b,b.atomic():
+        with lifecycle.locked(self.root),Bridge(self.db) as b,b.atomic():
             freshness.initialize(b)
             preview.initialize(b)
+            lifecycle.initialize(b)
+            lifecycle.recover(b)
 
     @staticmethod
     def journal_ref(b,key,kind=None):
@@ -96,6 +98,7 @@ class Workspace:
                                     preview=review,preview_error=error))
             return {"artifacts":items,"pending":pending,"impact":{k:sorted(v) for k,v in sorted(impact.items())},
                     "freshness_scope":"saved disk bytes only; refresh or run an operation to recheck",
+                    "operations":lifecycle.recent(b),
                     "manufacturing_authorized":False}
 
 
@@ -199,24 +202,42 @@ class Workspace:
         return readiness.export_report(b,self.root,name,graph,self.ref(b,"candidate"),{},ref,box=box,fw=fw)
 
     def stage(self,action,params,*,job=None):
-        if action.startswith("export-"):
-            # Local export remains synchronous and non-cancellable once started.
-            return self._stage(action,params)
-        job=job or worker.Job()
-        job.check()
-        worker.storage(self.root)
-        with worker.activate(job):
-            return self._stage(action,params)
-
-    def _stage(self,action,params):
         if action not in ACTIONS:
             raise ContractError("unsupported action")
+        with lifecycle.locked(self.root) as fd:
+            with Bridge(self.db) as b,b.atomic():
+                lifecycle.recover(b)
+                operation=lifecycle.begin(b,action)
+            try:
+                if action.startswith("export-"):
+                    result=self._stage(action,params,operation)
+                else:
+                    job=job or worker.Job()
+                    job.check()
+                    worker.storage(self.root)
+                    job.lock_fd=fd
+                    try:
+                        with worker.activate(job):
+                            result=self._stage(action,params,operation)
+                    finally:
+                        job.lock_fd=None
+            except BaseException as exc:
+                with Bridge(self.db) as b,b.atomic():
+                    lifecycle.finish(b,operation,"failed",str(exc))
+                raise
+            with Bridge(self.db) as b,b.atomic():
+                lifecycle.finish(b,operation,"exported" if action.startswith("export-") else "staged")
+            return result
+
+    def _stage(self,action,params,operation):
         with Bridge(self.db) as b:
             def capture(journal,tx):
                 job=worker.ACTIVE.get()
                 if job is not None:
                     job.check()
+                    worker.storage(self.root)
                 preview.attach(journal,tx)
+                lifecycle.attach(journal,operation,tx)
             b.workspace_stage_hook=capture
             if b.pending():
                 raise ContractError("resolve staged receipts first")
@@ -296,7 +317,7 @@ class Workspace:
             return result(r,detail)
 
     def decide(self,tx,approval,accept):
-        with Bridge(self.db) as b:
+        with lifecycle.locked(self.root),Bridge(self.db) as b:
             # Match the displayed receipt, even on rejection.
             row=b.lookup(tx)
             if row["approval"]!=approval or row["state"]!="staged":
