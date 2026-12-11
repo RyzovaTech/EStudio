@@ -1,0 +1,7 @@
+# E8D.3–D.4 — Runtime inventory and distribution review
+
+Baseline 0622bc3f538da50f03509df0e983ffbab6752a8f2c39066e47a8fc0e386256ac. Inventory actual local source-built runtime and host package metadata in CycloneDX 1.5 candidate, with separate streaming SHA-256 file inventory across eight roots. Identify ELF headers and external symlinks; do not follow directory symlinks. Record declared package license text without making SPDX conclusions. Host packages are over-inclusive and dependency edges, dynamic loading, external libraries, CVEs and exact shipping scope are unresolved. Not a complete binary SBOM.
+
+Compliance verifies exact source commit, inventory hashes, pinned source notice hashes and existing build recipe hashes. All nine distribution gates remain open, including actual shipping payload, reviewed licenses, corresponding source delivery, notices, relinking/update obligations, vulnerability and independent review, founder approval. Redistribution and commercial authorization always false. No engine binaries uploaded. No release or sales.
+
+Run on qualified local runtime: `python3 -m scripts.e8d_inventory --root /path/to/runtime --output /path/to/new/evidence`, then `python3 -m scripts.e8d_compliance --inventory /path/to/new/evidence --output /path/to/new/evidence/distribution-review.json`. Four synthetic CPU tests plus hosted runtime scan; existing compiler cache recipes unchanged. Native CI pending; inventory size and scan cost unmeasured. E8D.3–4 remain partial pending actual shipping scope and independent legal/compliance review.
