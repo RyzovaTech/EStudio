@@ -40,7 +40,7 @@ class Sandbox:
         executable=Path(argv[0]).resolve(strict=True)
         if not any(executable.is_relative_to(p) for p in (Path("/usr"),*self.readonly)):
             raise ContractError("engine executable outside allowed read-only roots")
-        cmd=[self.bwrap,"--unshare-all","--disable-userns","--die-with-parent",
+        cmd=[self.bwrap,"--unshare-all","--unshare-user","--disable-userns","--die-with-parent",
              "--new-session","--cap-drop","ALL","--clearenv",
              "--ro-bind","/usr","/usr","--proc","/proc","--dev","/dev",
              "--tmpfs","/tmp","--dir","/tmp/estudio-home","--dir","/etc"]

@@ -60,3 +60,20 @@ class ReconciliationTests(unittest.TestCase):
         impact=self.w.inspect()["impact_details"][board.name]
         self.assertEqual(impact["direct_source_artifacts"],["board"])
         self.assertEqual(impact["requires_review"],["fabrication"])
+
+    def test_bubblewrap_requires_explicit_user_namespace(self):
+        from estudio.sandbox import Sandbox
+        # Command construction only; actual namespaces exercised by native CI.
+        profile=Sandbox.__new__(Sandbox)
+        profile.project=self.root
+        profile.cgroup=self.root/"test-cgroup"
+        profile.cgroup.mkdir()
+        (profile.cgroup/"cgroup.subtree_control").write_text("cpu memory pids")
+        profile.readonly=()
+        profile.bwrap="/usr/bin/bwrap"
+        job=self.root/"job"
+        job.mkdir()
+        cmd=profile.command(["/usr/bin/python3","-V"],job,{})
+        for flag in ("--unshare-all","--unshare-user","--disable-userns","--cap-drop","--clearenv"):
+            self.assertIn(flag,cmd)
+        self.assertLess(cmd.index("--unshare-user"),cmd.index("--disable-userns"))

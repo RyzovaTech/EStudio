@@ -54,12 +54,13 @@ def main():
         code=("import os,sys,pathlib,socket;from pathlib import Path;"
               "assert not Path(sys.argv[1]).exists();"
               "assert os.readlink('/proc/self/ns/net')!=sys.argv[2];"
+              "assert os.readlink('/proc/self/ns/user')!=sys.argv[3];"
               "assert not Path('/sys/fs/cgroup').exists();"
               "assert not os.environ.get('DISPLAY');"
               "Path('proof').write_text('isolated');"
               "assert len(Path('/proc/net/route').read_text().splitlines())==1")
         with worker.activate(job):
-            worker.run(["/usr/bin/python3","-c",code,str(secret),os.readlink("/proc/self/ns/net")],
+            worker.run(["/usr/bin/python3","-c",code,str(secret),os.readlink("/proc/self/ns/net"),os.readlink("/proc/self/ns/user")],
                        cwd=jobdir,env=os.environ.copy(),timeout=15,check=True)
         assert (jobdir/"proof").read_text()=="isolated"
         assert not list(cgroup.glob("estudio-*"))
@@ -79,7 +80,7 @@ def main():
             raise RuntimeError("unqualified engine allowed")
         assert not list(cgroup.glob("estudio-*"))
         a.output.write_text(json.dumps({"scope":"real sandboxed system ngspice and harmless isolation probe; not pinned four-engine native runtime",
-            "host_files_hidden":True,"network_namespace_separate":True,"no_external_routes":True,"job_write_pass":True,
+            "host_files_hidden":True,"network_namespace_separate":True,"user_namespace_separate":True,"no_external_routes":True,"job_write_pass":True,
             "configured_cgroup_limits_readback":True,"cgroup_removed":True,"native_simulation":"pass",
             "unqualified_engine_rejected":True,"commercial_release_authorized":False},indent=2))
 
