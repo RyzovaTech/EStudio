@@ -11,7 +11,9 @@ from pathlib import Path
 import stat
 import time
 from uuid import uuid4
-from .bridge import Bridge
+from .bridge import Bridge,digest,encode
+from .transfer import TransferRoot,components
+from . import preview
 from .core import ContractError
 
 @contextmanager
@@ -35,6 +37,10 @@ def initialize(b):
         id TEXT PRIMARY KEY, action TEXT NOT NULL, status TEXT NOT NULL,
         started_ns INTEGER NOT NULL, ended_ns INTEGER, receipt TEXT REFERENCES transfers(tx),
         detail TEXT NOT NULL)""")
+    b.db.execute("""CREATE TABLE IF NOT EXISTS workspace_export_intents(
+        operation TEXT PRIMARY KEY REFERENCES workspace_operations(id),
+        artifact TEXT NOT NULL, revision INTEGER NOT NULL, sha256 TEXT NOT NULL,
+        path TEXT NOT NULL)""")
 
 def recover(b):
     # Caller holds the exclusive lock; all cooperating guardians have exited.
@@ -63,3 +69,45 @@ def finish(b,key,status,detail=""):
 def recent(b):
     return [dict(row) for row in b.db.execute(
         "SELECT * FROM workspace_operations ORDER BY started_ns DESC LIMIT 100")]
+
+
+def export_intent(b,key,ref,path):
+    components(path)
+    artifact,revision,sha=ref
+    b.db.execute("INSERT INTO workspace_export_intents VALUES(?,?,?,?,?)",(key,artifact,revision,sha,path))
+
+def reconcile(b,root):
+    """Read-only observations of interrupted work, not automatic replay/approval."""
+    results=[]
+    for operation in b.db.execute("SELECT * FROM workspace_operations WHERE status='interrupted' ORDER BY started_ns DESC LIMIT 100"):
+        row=dict(operation)
+        finding={"id":row["id"],"action":row["action"],"status":"no durable result recorded",
+                 "automatic_replay":False}
+        if row["receipt"]:
+            try:
+                r=b.lookup(row["receipt"])
+                preview.load(b,r)
+                if r["state"]=="committed" and b.read(r["artifact"],r["result_rev"])!=r["data"]:
+                    raise ContractError("committed payload differs")
+                finding.update(status="receipt "+r["state"],receipt=r["tx"],sha256=r["digest"])
+            except (ContractError,ValueError,KeyError) as exc:
+                finding.update(status="receipt review required",error=str(exc))
+        elif row["action"].startswith("export-"):
+            intent=b.db.execute("SELECT * FROM workspace_export_intents WHERE operation=?",(row["id"],)).fetchone()
+            if intent is not None:
+                finding["intent"]=dict(intent)
+                try:
+                    approved=b.read(intent["artifact"],intent["revision"])
+                    if digest(approved)!=intent["sha256"]:
+                        raise ContractError("intent digest mismatch")
+                    with TransferRoot(root) as files:
+                        with files.parent(intent["path"]) as (fd,name):
+                            actual=files.read_at(fd,name)
+                    finding["status"]="matching historical file observed" if actual==approved else "export bytes differ; review"
+                except FileNotFoundError:
+                    finding["status"]="export file not observed"
+                except (ContractError,OSError) as exc:
+                    finding.update(status="export review required",error=str(exc))
+                finding["note"]="Matching bytes do not prove which operation published them or current freshness."
+        results.append(finding)
+    return results
