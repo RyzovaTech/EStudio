@@ -9,6 +9,8 @@ Trusted programs only. A malicious process can escape a process group.
 No filesystem/network sandbox. Never signal a PID read from persisted metadata.
 """
 import ctypes
+from pathlib import Path
+from uuid import uuid4
 import os
 import resource
 import select
@@ -28,10 +30,45 @@ def restrict(seconds):
         resource.setrlimit(key,(value,value))
     os.umask(0o077)
 
+def create_group(parent):
+    root=Path(parent).resolve(strict=True)
+    if not root.is_relative_to(Path("/sys/fs/cgroup")) or root==Path("/sys/fs/cgroup"):
+        raise ValueError("invalid delegated cgroup")
+    if any(root.glob("estudio-*")):
+        raise ValueError("previous sandbox cgroup requires reconciliation")
+    group=root/("estudio-"+uuid4().hex)
+    group.mkdir()
+    try:
+        limits={"memory.max":str(1024**3),"memory.swap.max":"0","pids.max":"64","cpu.max":"100000 100000"}
+        for name,value in limits.items():
+            p=group/name
+            p.write_text(value)
+            if p.read_text().strip()!=value:
+                raise ValueError("cgroup limit readback failed: "+name)
+        if not (group/"cgroup.kill").is_file():
+            raise ValueError("cgroup.kill required")
+    except BaseException:
+        group.rmdir()
+        raise
+    return group
+
+def clean_group(group):
+    (group/"cgroup.kill").write_text("1")
+    deadline=time.monotonic()+5
+    while "populated 0" not in (group/"cgroup.events").read_text().splitlines():
+        if time.monotonic()>=deadline:
+            raise RuntimeError("sandbox cgroup cleanup incomplete")
+        time.sleep(.05)
+    group.rmdir()
+
 def main():
     fd=int(sys.argv[1])
     seconds=float(sys.argv[2])
     argv=sys.argv[3:]
+    parent=None
+    if argv[0]=="--cgroup":
+        parent=argv[1]
+        argv=argv[2:]
     stopping=False
     def stop(*_):
         nonlocal stopping
@@ -42,7 +79,15 @@ def main():
     # If the coordinator died before launch, never start the command.
     if select.select([fd],[],[],0)[0] or stopping:
         return 125
-    child=subprocess.Popen(argv,stdin=subprocess.DEVNULL,close_fds=True,start_new_session=True)
+    group=create_group(parent) if parent else None
+    if group is not None:
+        argv=[sys.executable,"-I",str(Path(__file__).with_name("worker_cgroup_exec.py")),str(group),*argv]
+    try:
+        child=subprocess.Popen(argv,stdin=subprocess.DEVNULL,close_fds=True,start_new_session=True)
+    except BaseException:
+        if group is not None:
+            clean_group(group)
+        raise
     deadline=time.monotonic()+seconds
     code=125
     try:
@@ -64,6 +109,8 @@ def main():
             if sig==signal.SIGTERM:
                 time.sleep(.1)
         child.wait()
+        if group is not None:
+            clean_group(group)
         os.close(fd)
     return code
 

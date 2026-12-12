@@ -60,6 +60,8 @@ class WorkspacePanel(ttk.Frame):
         self.stage_button.pack(fill="x",pady=4)
         self.refresh_button=ttk.Button(left,text="Refresh project",command=self.refresh)
         self.refresh_button.pack(fill="x")
+        self.recovery_button=ttk.Button(left,text="Review interrupted operations",command=self.show_recovery)
+        self.recovery_button.pack(fill="x")
         self.stop_button=ttk.Button(left,text="Cancel running native operation",command=self.stop)
         self.stop_button.pack(fill="x")
         right=ttk.Frame(body,padding=5)
@@ -113,6 +115,12 @@ class WorkspacePanel(ttk.Frame):
         self.details.insert("1.0",value)
         self.details.configure(state="disabled")
 
+    def show_recovery(self):
+        if self.snapshot["pending"]:
+            self.status.set("Resolve pending receipt first; recovery does not replay operations.")
+            return
+        self.text(json.dumps({"recovery":self.snapshot.get("recovery",[]),"scope":"historical observations only; no automatic replay"},indent=2))
+
     def show_impact(self,event=None):
         if self.snapshot["pending"]:
             return
@@ -122,7 +130,7 @@ class WorkspacePanel(ttk.Frame):
         key=self.tree.item(selected[0],"text")
         item=next((r for r in self.snapshot["artifacts"] if r["id"]==key),None)
         if item:
-            self.text(json.dumps({"artifact":item,"affected_outputs":{p:self.snapshot.get("impact",{}).get(p,[]) for p in item.get("affected_by",[])}},indent=2))
+            self.text(json.dumps({"artifact":item,"affected_outputs":{p:self.snapshot.get("impact_details",{}).get(p,{}) for p in item.get("affected_by",[])}},indent=2))
 
     def show_receipt(self):
         index=self.pending.current()
@@ -137,7 +145,7 @@ class WorkspacePanel(ttk.Frame):
         can_approve=selected and self.snapshot["pending"][self.pending.current()].get("preview") is not None
         self.stop_button.configure(state="normal" if not idle and self.job is not None else "disabled")
         for button,enabled in ((self.stage_button,idle and not self.snapshot["pending"]),
-                               (self.refresh_button,idle),(self.approve_button,idle and can_approve),
+                               (self.refresh_button,idle),(self.recovery_button,idle),(self.approve_button,idle and can_approve),
                                (self.cancel_button,idle and selected)):
             button.configure(state="normal" if enabled else "disabled")
 
@@ -217,8 +225,14 @@ def main():
     p.add_argument("project",type=Path)
     for name in ("kicad","freecad","ngspice","pio","core"):
         p.add_argument("--"+name,type=Path)
+    p.add_argument("--sandbox-cgroup",type=Path)
+    p.add_argument("--sandbox-engine-root",type=Path,action="append",default=[])
     a=p.parse_args()
-    controller=Workspace(a.project,kicad=a.kicad,freecad=a.freecad,ngspice=a.ngspice,pio=a.pio,core=a.core)
+    from .sandbox import Sandbox
+    if a.sandbox_engine_root and not a.sandbox_cgroup:
+        p.error("sandbox engine roots require --sandbox-cgroup")
+    sandbox=Sandbox(a.project,a.sandbox_cgroup,a.sandbox_engine_root) if a.sandbox_cgroup else None
+    controller=Workspace(a.project,kicad=a.kicad,freecad=a.freecad,ngspice=a.ngspice,pio=a.pio,core=a.core,sandbox=sandbox)
     root=tk.Tk()
     root.title("EStudio — private engineering candidate")
     root.geometry("1200x850")
