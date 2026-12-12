@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "scope": "human engineer pilot; not executed",
+  "status": "not run",
+  "exact_revision": null,
+  "consent": null,
+  "host": null,
+  "install": {
+    "elapsed_seconds": null,
+    "assistance": null,
+    "failures": []
+  },
+  "tasks": [],
+  "willingness_to_pay": null,
+  "commercial_release_authorized": false
+}
