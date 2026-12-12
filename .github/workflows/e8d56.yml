@@ -126,6 +126,7 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/e8d-runtime/coordinator" xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 "$GITHUB_WORKSPACE/scripts/e7g_workspace.py" --root "$RUNNER_TEMP/e8d-ui" --kicad-install "$RUNNER_TEMP/e8d-runtime/evidence/build/install" --kicad-source "$RUNNER_TEMP/e8d-runtime/upstream-kicad" --freecad-source "$RUNNER_TEMP/e8d-runtime/upstream-freecad" --pio "$RUNNER_TEMP/e8d-runtime/evidence/pio/venv/bin/pio" --core-dir "$RUNNER_TEMP/e8d-runtime/evidence/pio/pio-home"
       - name: Record installed workspace lifecycle and storage evidence
         run: |
+          set -euo pipefail
           PYTHONPATH="$RUNNER_TEMP/e8d-runtime/coordinator" /usr/bin/python3 -m estudio.storage_report "$RUNNER_TEMP/e8d-ui" > "$RUNNER_TEMP/storage-report.json"
           python3 -m unittest discover -s tests -p test_worker_lifecycle.py -v 2>&1 | tee "$RUNNER_TEMP/worker-lifecycle.log"
       - name: Preserve private provisioning evidence only

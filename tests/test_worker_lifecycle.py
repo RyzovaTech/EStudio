@@ -56,7 +56,7 @@ class WorkerLifecycleTests(unittest.TestCase):
               "exec('with lifecycle.locked(root) as fd:\\n job=worker.Job();job.lock_fd=fd\\n with worker.activate(job):\\n  worker.run([sys.executable,\"-c\",sys.argv[2],str(root)],cwd=root,env=os.environ.copy(),timeout=30)')")
         childcode=("import os,sys,time,subprocess;from pathlib import Path;"
                    "c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);"
-                   "Path(sys.argv[1],'pids').write_text(str(os.getpid())+' '+str(c.pid));time.sleep(30)")
+                   "Path(sys.argv[1],'pids.tmp').write_text(str(os.getpid())+' '+str(c.pid));Path(sys.argv[1],'pids.tmp').rename(Path(sys.argv[1],'pids'));time.sleep(30)")
         proc=subprocess.Popen([sys.executable,"-c",code,str(self.root),childcode])
         def alive(pid):
             try:
@@ -70,14 +70,27 @@ class WorkerLifecycleTests(unittest.TestCase):
             pids=list(map(int,(self.root/"pids").read_text().split()))
             self.assertEqual(len(pids),2)
             self.assertTrue(all(alive(p) for p in pids))
+            with self.assertRaisesRegex(ContractError,"project busy"):
+                with lifecycle.locked(self.root):
+                    self.fail("active native operation lost its project lock")
             proc.kill()
             proc.wait(timeout=5)
             deadline=time.monotonic()+8
             while any(alive(p) for p in pids) and time.monotonic()<deadline:
                 time.sleep(.05)
             self.assertFalse(any(alive(p) for p in pids))
-            with lifecycle.locked(self.root):
-                pass
+            # Child termination precedes guardian reaping and lock release.
+            # Wait for the actual lock, not merely the disappearance of children.
+            deadline=time.monotonic()+8
+            while True:
+                try:
+                    with lifecycle.locked(self.root):
+                        self.assertFalse(any(alive(p) for p in pids))
+                    break
+                except ContractError as exc:
+                    if "project busy" not in str(exc) or time.monotonic()>=deadline:
+                        raise
+                    time.sleep(.05)
         finally:
             if proc.poll() is None:
                 proc.kill()
