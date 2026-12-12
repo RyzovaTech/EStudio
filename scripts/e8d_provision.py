@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 from estudio import runtime
+from estudio.atomic_json import publish
 from scripts.e7_package import build,install
 
 REPO=Path(__file__).resolve().parents[1]
@@ -26,9 +27,7 @@ ENGINES=("ngspice","platformio","kicad","freecad")
 PIXI_VERSION="0.82.1"
 
 def write(path,obj):
-    with path.open("x") as f:
-        json.dump(obj,f,indent=2,sort_keys=True)
-        f.write("\n")
+    publish(path,obj)
 
 def revision():
     return subprocess.check_output(["git","rev-parse","HEAD"],cwd=REPO,text=True).strip()
@@ -171,6 +170,7 @@ def main():
     p.add_argument("--engine",choices=ENGINES)
     p.add_argument("--project",type=Path)
     p.add_argument("--allow-system-changes",action="store_true")
+    p.add_argument("--reclaim-build-intermediates",action="store_true",help="bootstrap only: remove successful KiCad/ngspice build intermediates, retain install and source")
     a=p.parse_args()
     root=a.root.resolve()
     if a.action in ("prepare","build") and not a.engine:
@@ -198,6 +198,13 @@ def main():
         for engine in ENGINES:
             prepare(root,engine)
             build_engine(root,engine,True)
+            if a.reclaim_build_intermediates and engine in ("kicad","ngspice"):
+                # Only known build directories in this freshly created prefix.
+                # Source trees, installed runtime and evidence are retained.
+                folder=root/runtime.EVIDENCE[engine]/"build"
+                if folder.is_symlink() or not folder.resolve().is_relative_to(root):
+                    raise ValueError("unsafe build intermediate directory")
+                shutil.rmtree(folder)
         finalize(root,a.project.resolve())
 
 if __name__=="__main__":
