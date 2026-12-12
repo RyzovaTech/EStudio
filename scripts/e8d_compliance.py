@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 from estudio import runtime
+from estudio.atomic_json import publish
 from scripts.e7b_license_inventory import inventory
 from scripts.e8d_inventory import ROOTS
 
@@ -63,8 +64,8 @@ def main():
     p.add_argument("--inventory",type=Path,required=True)
     p.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
-    with a.output.open("x") as f:
-        json.dump(report(REPO,a.inventory),f,indent=2,sort_keys=True)
+    result=report(REPO,a.inventory)
+    publish(a.output,result)
     print("Distribution gates OPEN; source and runtime review evidence recorded.")
 
 if __name__=="__main__":
