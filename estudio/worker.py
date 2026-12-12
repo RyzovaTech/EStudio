@@ -35,6 +35,7 @@ class Job:
         self.started=time.monotonic()
         self.command=None
         self.lock_fd=None
+        self.sandbox=None
     def cancel(self):
         self.cancelled.set()
     def check(self):
@@ -97,8 +98,11 @@ def run(argv,*,cwd,env,timeout,check=False,stdin=None,stdout=None,stderr=None):
     # when the adapter simply copied the parent environment.
     if clean.get("LD_LIBRARY_PATH")==os.environ.get("LD_LIBRARY_PATH"):
         clean.pop("LD_LIBRARY_PATH",None)
+    args=list(argv)
+    if job.sandbox is not None:
+        args=["--cgroup",str(job.sandbox.cgroup),*job.sandbox.command(argv,cwd,clean)]
     read_fd,write_fd=os.pipe()
-    launcher=[sys.executable,"-I",str(Path(__file__).with_name("worker_guardian.py")),str(read_fd),str(timeout),*argv]
+    launcher=[sys.executable,"-I",str(Path(__file__).with_name("worker_guardian.py")),str(read_fd),str(timeout),*args]
     job.command=Path(argv[0]).name
     proc=None
     try:
@@ -122,6 +126,8 @@ def run(argv,*,cwd,env,timeout,check=False,stdin=None,stdout=None,stderr=None):
         job.check()
         if code==125:
             raise ContractError("native guardian stopped operation")
+        if job.sandbox is not None and any(job.sandbox.cgroup.glob("estudio-*")):
+            raise ContractError("sandbox cleanup incomplete; publication blocked")
         if check and code:
             raise subprocess.CalledProcessError(code,argv)
         return subprocess.CompletedProcess(argv,code)

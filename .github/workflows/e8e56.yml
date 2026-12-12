@@ -1,0 +1,57 @@
+name: E8E.5-E8E.6 strict headless sandbox qualification
+on:
+  push:
+    branches: ['engineering/e8e5-e6-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sandbox-native:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout exact event commit with matching Git object format
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Supply credentials only to fetch; never persist them in the repo.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if ! git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_TOKEN auth
+          actual="$(git rev-parse FETCH_HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Fetched commit does not match event commit"; exit 1
+          fi
+          git checkout --detach "$actual"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
+      - name: Install real sandbox and simulation prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap ngspice
+      - name: Verify actual delegated cgroup and sandboxed native simulation
+        run: |
+          set -euo pipefail
+          sudo systemd-run --wait --pipe --collect --unit="estudio-e8e56-$GITHUB_RUN_ID" --property=Delegate=yes --uid="$(id -u)" --gid="$(id -g)" --working-directory="$GITHUB_WORKSPACE" /usr/bin/python3 -m scripts.e8e56_probe --delegated-service --output "$RUNNER_TEMP/e8e56-sandbox.json"
+          test -s "$RUNNER_TEMP/e8e56-sandbox.json"
+      - name: Preserve sandbox evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: e8e56-sandbox-evidence
+          path: ${{ runner.temp }}/e8e56-sandbox.json
+          if-no-files-found: error
+          retention-days: 14

@@ -29,11 +29,14 @@ ACTIONS=("stage-board","stage-schematic","stage-project","stage-part","stage-div
 
 
 class Workspace:
-    def __init__(self,root,*,kicad=None,freecad=None,ngspice=None,pio=None,core=None):
+    def __init__(self,root,*,kicad=None,freecad=None,ngspice=None,pio=None,core=None,sandbox=None):
         self.root=Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ContractError("existing trusted project directory required")
         self.db=self.root/"project.sqlite"
+        self.sandbox=sandbox
+        if sandbox is not None and sandbox.project!=self.root:
+            raise ContractError("sandbox project mismatch")
         self.kicad,self.freecad,self.ngspice,self.pio,self.core=kicad,freecad,ngspice,pio,core
         with lifecycle.locked(self.root),Bridge(self.db) as b,b.atomic():
             freshness.initialize(b)
@@ -64,6 +67,7 @@ class Workspace:
             items=[]
             cache={}
             impact={}
+            direct={}
             for row in b.db.execute("SELECT artifact,MAX(rev) AS rev FROM revisions GROUP BY artifact ORDER BY artifact"):
                 r=b.latest(row["artifact"])
                 state="current"
@@ -81,6 +85,8 @@ class Workspace:
                 for v in bad:
                     origin=v.get("path",v["artifact"])
                     impact.setdefault(origin,set()).add(r["artifact"])
+                    if v.get("artifact")==r["artifact"] and v.get("role")==r["artifact"]:
+                        direct.setdefault(origin,set()).add(r["artifact"])
                 items.append(dict(id=r["artifact"],kind=r["kind"],revision=r["rev"],sha256=r["digest"],
                                   state=state,journal_state=journal_state,saved_sources=sources,
                                   affected_by=sorted({v.get("path",v["artifact"]) for v in bad})))
@@ -98,6 +104,11 @@ class Workspace:
                                     preview=review,preview_error=error))
             return {"artifacts":items,"pending":pending,"impact":{k:sorted(v) for k,v in sorted(impact.items())},
                     "freshness_scope":"saved disk bytes only; refresh or run an operation to recheck",
+                    "impact_details":{p:{"direct_source_artifacts":sorted(direct.get(p,set())),
+                                          "requires_review":sorted(affected-direct.get(p,set()))}
+                                      for p,affected in sorted(impact.items())},
+                    "recovery":lifecycle.reconcile(b,self.root),
+                    "sandbox_scope":"strict headless ngspice only" if self.sandbox else "trusted local; not sandboxed",
                     "operations":lifecycle.recent(b),
                     "manufacturing_authorized":False}
 
@@ -177,12 +188,13 @@ class Workspace:
                 continue
         raise ContractError("no matching approved native build evidence; compile again")
 
-    def export(self,b,action,params):
+    def export(self,b,action,params,operation):
         name=params["output"]
         def refs(*keys):
             return {k:self.ref(b,k) for k in keys}
         target=action[7:]
         ref=self.ref(b,target)
+        lifecycle.export_intent(b,operation,ref,name)
         b.workspace_export_guard=lambda key,rev:freshness.require_current(b,self.root,key,rev)
         if target=="fabrication":
             return fabrication.export_candidate(b,self.root,name,*ref,refs("board","project"))
@@ -204,6 +216,8 @@ class Workspace:
     def stage(self,action,params,*,job=None):
         if action not in ACTIONS:
             raise ContractError("unsupported action")
+        if self.sandbox is not None and action!="simulate" and not action.startswith(("stage-","export-")):
+            raise ContractError("strict sandbox supports only headless simulation; no unconfined fallback")
         with lifecycle.locked(self.root) as fd:
             with Bridge(self.db) as b,b.atomic():
                 lifecycle.recover(b)
@@ -216,11 +230,13 @@ class Workspace:
                     job.check()
                     worker.storage(self.root)
                     job.lock_fd=fd
+                    job.sandbox=self.sandbox
                     try:
                         with worker.activate(job):
                             result=self._stage(action,params,operation)
                     finally:
                         job.lock_fd=None
+                        job.sandbox=None
             except BaseException as exc:
                 with Bridge(self.db) as b,b.atomic():
                     lifecycle.finish(b,operation,"failed",str(exc))
@@ -251,7 +267,7 @@ class Workspace:
             def result(receipt,detail=None):
                 return {"receipt":receipt.tx,"details":detail}
             if action.startswith("export-"):
-                return self.export(b,action,params)
+                return self.export(b,action,params,operation)
             if action=="stage-design":
                 box,fw=self.reviews(params)
                 paths={k:params[k+"_path"] for k in ("board","schematic","project","model")}
