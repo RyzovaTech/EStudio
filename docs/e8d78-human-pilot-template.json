@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "scope": "human engineer pilot; not executed",
+  "status": "not run",
+  "consent": null,
+  "exact_revision": null,
+  "host": null,
+  "install": {
+    "elapsed_seconds": null,
+    "assistance": null,
+    "failures": []
+  },
+  "tasks": [],
+  "metrics": [
+    "time_to_valid_bundle_seconds",
+    "manual_steps",
+    "missed_stale_outputs",
+    "false_warnings",
+    "recovery_seconds",
+    "artifact_correctness"
+  ],
+  "willingness_to_pay": null,
+  "manufacturing_authorized": false,
+  "commercial_release_authorized": false
+}
