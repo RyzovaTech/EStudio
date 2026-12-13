@@ -50,7 +50,7 @@ jobs:
       - name: Prepare external diagnostic X11 harness only
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool
+          sudo apt-get install -y xvfb xauth xdotool python3-xlib
       - name: Actual one-command bootstrap without compiler cache
         run: |
           set -euo pipefail

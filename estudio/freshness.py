@@ -134,7 +134,15 @@ def assess(b,root,inputs,cache=None):
 def require_matched(findings):
     bad=[f for f in findings if f["status"]!="matched"]
     if bad:
-        detail=", ".join(f.get("path",f["artifact"])+": "+f["status"] for f in bad[:6])
+        grouped={}
+        for f in bad:
+            key=f.get("path",f["artifact"])
+            g=grouped.setdefault(key,{"statuses":set(),"origins":set()})
+            g["statuses"].add(f["status"])
+            g["origins"].add((f["artifact"],f["revision"]))
+        detail=", ".join(key+": "+"/".join(sorted(g["statuses"]))+" ("+str(len(g["origins"]))+" recorded origin(s))" for key,g in list(sorted(grouped.items()))[:6])
+        if len(grouped)>6:
+            detail+="; "+str(len(grouped)-6)+" additional path(s); see full saved-source review"
         raise ContractError("saved source freshness blocked: "+detail+"; save and re-stage exact sources")
 
 
