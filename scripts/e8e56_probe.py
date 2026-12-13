@@ -79,7 +79,7 @@ def main():
         else:
             raise RuntimeError("unqualified engine allowed")
         assert not list(cgroup.glob("estudio-*"))
-        a.output.write_text(json.dumps({"scope":"real sandboxed system ngspice and harmless isolation probe; not pinned four-engine native runtime",
+        a.output.write_text(json.dumps({"commit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"scope":"real sandboxed system ngspice and harmless isolation probe; not pinned four-engine native runtime",
             "host_files_hidden":True,"network_namespace_separate":True,"user_namespace_separate":True,"no_external_routes":True,"job_write_pass":True,
             "configured_cgroup_limits_readback":True,"cgroup_removed":True,"native_simulation":"pass",
             "unqualified_engine_rejected":True,"commercial_release_authorized":False},indent=2))
