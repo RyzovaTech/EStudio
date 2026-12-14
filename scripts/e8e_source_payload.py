@@ -11,6 +11,7 @@ No Git history, credentials, runtime builds or external dependencies included.
 """
 import argparse
 from collections import Counter
+from datetime import datetime,timezone
 import hashlib
 import io
 import json
@@ -84,7 +85,7 @@ def build(repo,rev,archive):
             digest=sha(raw)
             if name in vendor and (digest,len(raw))!=(vendor[name]["sha256"],vendor[name]["bytes"]):
                 raise ValueError("vendored blob mismatch: "+name)
-            files[name]={"mode":mode,"bytes":len(raw),"sha256":digest,"git_blob":oid,
+            files[name]={"mode":mode,"bytes":len(raw),"sha256":digest,"sha1":hashlib.sha1(raw).hexdigest(),"git_blob":oid,
                          "component":name.split("/")[1] if name.startswith("apps/") else "estudio-first-party"}
             info,payload=member(name,mode,raw)
             tar.addfile(info,payload)
@@ -104,20 +105,40 @@ def verify_archive(archive,files):
                 if not item.issym():
                     raise ValueError("expected symlink: "+name)
                 raw=os.fsencode(item.linkname)
-                if (len(raw),sha(raw))!=(row["bytes"],row["sha256"]):
+                if (len(raw),sha(raw),hashlib.sha1(raw).hexdigest())!=(row["bytes"],row["sha256"],row["sha1"]):
                     raise ValueError("symlink target mismatch: "+name)
             else:
                 expected_mode=0o755 if row["mode"]=="100755" else 0o644
                 if not item.isreg() or item.mode!=expected_mode or item.size!=row["bytes"]:
                     raise ValueError("archive type, mode or size mismatch: "+name)
                 h=hashlib.sha256()
+                h1=hashlib.sha1()
                 with tar.extractfile(item) as f:
                     for block in iter(lambda:f.read(1024*1024),b""):
                         h.update(block)
-                if h.hexdigest()!=row["sha256"]:
+                        h1.update(block)
+                if (h.hexdigest(),h1.hexdigest())!=(row["sha256"],row["sha1"]):
                     raise ValueError("archive digest mismatch: "+name)
     if seen!=set(files):
         raise ValueError("missing archive members")
+    return len(seen)
+
+def verify_spdx_files(doc,files):
+    """Cross-check raw blob checksums and coverage, not full SPDX schema certification."""
+    rows=doc["files"]
+    if len(rows)!=len(files) or len({r["SPDXID"] for r in rows})!=len(rows):
+        raise ValueError("SPDX file inventory count or identity mismatch")
+    seen=set()
+    for r in rows:
+        name=r["fileName"]
+        if not name.startswith("./") or name[2:] not in files or name in seen:
+            raise ValueError("SPDX path coverage mismatch")
+        seen.add(name)
+        checks=r["checksums"]
+        f=files[name[2:]]
+        expected={"SHA1":f["sha1"],"SHA256":f["sha256"]}
+        if len(checks)!=2 or {c["algorithm"]:c["checksumValue"] for c in checks}!=expected:
+            raise ValueError("SPDX file checksum mismatch: "+name)
     return len(seen)
 
 def make(repo,output,rev):
@@ -148,19 +169,21 @@ def make(repo,output,rev):
               "archive":{"bytes":archive.stat().st_size,"sha256":runtime.sha(archive)},
               "commercial_release_authorized":False}
     publish(output/"source-payload.json",manifest)
+    created=datetime.fromisoformat(subprocess.check_output(["git","-C",str(repo),"show","-s","--format=%cI",rev],text=True).strip()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     spdx={"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT",
           "name":"EStudio source review "+rev,
           "documentNamespace":"https://ryzova.com/sbom/source-review/"+rev,
-          "creationInfo":{"created":subprocess.check_output(["git","-C",str(repo),"show","-s","--format=%cI",rev],text=True).strip(),
+          "creationInfo":{"created":created,
                           "creators":["Tool: EStudio source payload inventory"]},
           "files":[{"SPDXID":"SPDXRef-File-"+str(i),"fileName":"./"+name,
-                    "checksums":[{"algorithm":"SHA256","checksumValue":r["sha256"]}],
+                    "checksums":[{"algorithm":"SHA1","checksumValue":r["sha1"]},{"algorithm":"SHA256","checksumValue":r["sha256"]}],
                     "licenseConcluded":"NOASSERTION","licenseInfoInFiles":["NOASSERTION"],"copyrightText":"NOASSERTION"}
                    for i,(name,r) in enumerate(files.items(),1)]}
     # SPDX candidate: raw Git symlink blobs, not resolved targets. No package
     # ownership/dependency or license conclusions are claimed.
+    verify_spdx_files(spdx,files)
     publish(output/"source-files.spdx.json",spdx)
-    report={"schema":1,"commit":rev,"source_archive_verified":True,"members":count,
+    report={"schema":1,"commit":rev,"source_archive_verified":True,"members":count,"spdx_file_checksum_crosscheck":True,
             "components":dict(components),"notice_candidates":len(notices["notice_candidates"]),
             "archive":manifest["archive"],"excluded_paths_count":len(excluded),
             "delivery_modes":{

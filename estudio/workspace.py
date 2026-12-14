@@ -7,6 +7,8 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
+import re
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,filedialog
@@ -234,7 +236,15 @@ def main():
     sandbox=Sandbox(a.project,a.sandbox_cgroup,a.sandbox_engine_root) if a.sandbox_cgroup else None
     controller=Workspace(a.project,kicad=a.kicad,freecad=a.freecad,ngspice=a.ngspice,pio=a.pio,core=a.core,sandbox=sandbox)
     root=tk.Tk()
-    root.title("EStudio — private engineering candidate")
+    # Diagnostic-only title correlation. Not an authentication boundary.
+    token=os.environ.get("ESTUDIO_LAUNCH_PROBE_TOKEN")
+    if token is not None:
+        if not re.fullmatch(r"[0-9a-f]{32}",token):
+            root.destroy()
+            raise ValueError("invalid launch probe token")
+        root.title(f"EStudio launch probe {os.getpid()} {token}")
+    else:
+        root.title("EStudio — private engineering candidate")
     root.geometry("1200x850")
     panel=WorkspacePanel(root,controller)
     panel.pack(fill="both",expand=True)

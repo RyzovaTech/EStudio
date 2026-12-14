@@ -32,28 +32,7 @@ def sample(path):
             info[key]=int(value.split()[0])*1024
     return {"disk_free_bytes":disk.free,"host_memory_used_estimate_bytes":info["MemTotal"]-info["MemAvailable"]}
 
-def launch_smoke(root,project):
-    project.mkdir(mode=0o700,exist_ok=False)
-    proc=subprocess.Popen([str(root/"estudio-launch"),str(project)],start_new_session=True)
-    try:
-        deadline=time.monotonic()+60
-        while time.monotonic()<deadline:
-            if proc.poll() is not None:
-                raise RuntimeError("installed launcher exited before visible workspace")
-            found=subprocess.run(["xdotool","search","--onlyvisible","--name","EStudio"],
-                                 stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
-            if found.returncode==0 and found.stdout.strip():
-                return {"visible_workspace":True,"scope":"isolated X11 display; controlled termination after visibility, not graceful-close acceptance"}
-            time.sleep(.25)
-        raise RuntimeError("installed workspace window not observed")
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+from scripts.e8f1_launcher import launch_smoke
 
 def run(root,project,evidence,consent):
     if not consent:
@@ -66,8 +45,11 @@ def run(root,project,evidence,consent):
             raise ValueError("fresh separate paths outside repository required")
     if any(a.is_relative_to(b) for a in (root,project,evidence) for b in (root,project,evidence) if a!=b) or len({root,project,evidence})!=3:
         raise ValueError("runtime, project and evidence must be distinct non-nested paths")
-    if not os.environ.get("DISPLAY") or not shutil.which("xdotool"):
-        raise ValueError("isolated X11 display and xdotool required")
+    if not os.environ.get("DISPLAY"):
+        raise ValueError("isolated X11 display required")
+    from Xlib import display  # explicit preflight of diagnostic dependency
+    connection=display.Display()
+    connection.close()
     evidence.mkdir(mode=0o700,exist_ok=False)
     started=time.monotonic()
     initial=sample(root.parent)

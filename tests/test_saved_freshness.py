@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from estudio.bridge import Bridge
+from estudio.freshness import require_matched
 from estudio.core import ContractError
 from estudio.workspace_service import Workspace
 
@@ -104,3 +105,15 @@ class SavedFreshnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ContractError,"saved source freshness blocked"):
             self.approve()
         self.assertEqual(len(self.w.inspect()["pending"]),1)
+
+    def test_refusal_deduplicates_before_display_limit(self):
+        findings=[{"path":"board.kicad_pcb","artifact":"design","revision":1,"status":"changed"} for _ in range(8)]
+        findings.append({"path":"board.kicad_pcb","artifact":"board","revision":1,"status":"changed"})
+        findings.append({"path":"part.FCStd","artifact":"model","revision":1,"status":"unavailable"})
+        with self.assertRaises(ContractError) as cm:
+            require_matched(findings)
+        text=str(cm.exception)
+        self.assertEqual(text.count("board.kicad_pcb"),1)
+        self.assertIn("part.FCStd",text)
+        self.assertIn("2 recorded origin(s)",text)
+        self.assertEqual(len(findings),10)
