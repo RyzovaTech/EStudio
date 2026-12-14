@@ -1,0 +1,229 @@
+name: E8F.2 two native prefix upgrade and rollback
+on:
+  push:
+    branches: ['engineering/e8f2-*']
+    paths: ['estudio/**','tests/**','scripts/**','.github/workflows/e8f2.yml','apps/**','upstream/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provision-native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout exact event commit with matching Git object format
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Supply credentials only to fetch; never persist them in the repo.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --no-tags --depth=1 origin 0cdcc842d186a4045ec86f5b2785075e15acd0e6330346004133860ebe1bf009
+          if ! git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_TOKEN auth
+          actual="$(git rev-parse FETCH_HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Fetched commit does not match event commit"; exit 1
+          fi
+          git checkout --detach "$actual"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
+      - name: Switch to exact retained old source
+        run: |
+          git checkout --detach 0cdcc842d186a4045ec86f5b2785075e15acd0e6330346004133860ebe1bf009
+          test "$(git rev-parse HEAD)" = "0cdcc842d186a4045ec86f5b2785075e15acd0e6330346004133860ebe1bf009"
+      - name: Old prefix - Initialize local source-built runtime
+        run: |
+          python3 -m scripts.e8d_provision init --root "$RUNNER_TEMP/e8f2-old"
+      - name: Old prefix - Provision ngspice and PlatformIO
+        run: |
+          set -euo pipefail
+          for engine in ngspice platformio; do
+            python3 -m scripts.e8d_provision prepare --root "$RUNNER_TEMP/e8f2-old" --engine "$engine"
+            python3 -m scripts.e8d_provision build --root "$RUNNER_TEMP/e8f2-old" --engine "$engine" --allow-system-changes
+          done
+          rm -rf "$RUNNER_TEMP/e8f2-old/evidence/ngspice/build" "$RUNNER_TEMP/e8f2-old/upstream-ngspice" "$RUNNER_TEMP/e8f2-old/upstream-platformio"
+      - name: Old prefix - Materialize verified CAD source trees
+        run: |
+          set -euo pipefail
+          for engine in kicad freecad; do
+            python3 -m scripts.e8d_provision prepare --root "$RUNNER_TEMP/e8f2-old" --engine "$engine"
+          done
+      - name: Old prefix - Derive exact compiler cache keys
+        id: old-keys
+        run: |
+          set -euo pipefail
+          recipe="$(sha256sum scripts/e1_build.sh scripts/e1b_prepare.py | sha256sum | cut -d' ' -f1)"
+          image="$(printf '%s' "${ImageOS:-ubuntu26}-${ImageVersion:-unknown}" | sha256sum | cut -d' ' -f1)"
+          for engine in kicad freecad; do
+            tree="$(git rev-parse "HEAD:apps/$engine")"
+            echo "$engine=e2-ccache-v1-$engine-${{ runner.os }}-${{ runner.arch }}-$tree-$recipe-$image" >> "$GITHUB_OUTPUT"
+          done
+          echo "ESTUDIO_CCACHE_DIR=$RUNNER_TEMP/estudio-ccache" >> "$GITHUB_ENV"
+      - name: Old prefix - Restore KiCad compiler cache
+        id: old-kicad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.old-keys.outputs.kicad }}
+      - name: Old prefix - Build install and smoke-test vendored KiCad
+        id: old-kicad-build
+        run: python3 -m scripts.e8d_provision build --root "$RUNNER_TEMP/e8f2-old" --engine kicad --allow-system-changes
+      - name: Old prefix - Save KiCad compiler cache
+        if: steps.old-kicad-build.outcome == 'success' && steps.old-kicad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.old-keys.outputs.kicad }}
+      - name: Old prefix - Reclaim KiCad build intermediates only
+        run: |
+          set -euo pipefail
+          test -x "$RUNNER_TEMP/e8f2-old/evidence/build/install/bin/pcbnew"
+          rm -rf "$RUNNER_TEMP/e8f2-old/evidence/build/build" "$RUNNER_TEMP/estudio-ccache"
+          df -h "$RUNNER_TEMP"
+      - name: Old prefix - Set up pinned FreeCAD Pixi environment
+        uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e
+        with:
+          pixi-version: v0.82.1
+          working-directory: ${{ runner.temp }}/e8f2-old/upstream-freecad
+          locked: true
+          cache: false
+      - name: Old prefix - Restore FreeCAD compiler cache
+        id: old-freecad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.old-keys.outputs.freecad }}
+      - name: Old prefix - Build install and smoke-test vendored FreeCAD
+        id: old-freecad-build
+        run: python3 -m scripts.e8d_provision build --root "$RUNNER_TEMP/e8f2-old" --engine freecad --allow-system-changes
+      - name: Old prefix - Save FreeCAD compiler cache
+        if: steps.old-freecad-build.outcome == 'success' && steps.old-freecad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.old-keys.outputs.freecad }}
+      - name: Old prefix - Install native X11 prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri python3-tk python3-xlib xdotool x11-utils
+      - name: Old prefix - Reclaim compiler cache after successful native builds
+        run: rm -rf "$RUNNER_TEMP/estudio-ccache"
+      - name: Old prefix - Install coordinator and qualify four-engine runtime
+        run: |
+          xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 -m scripts.e8d_provision finalize --root "$RUNNER_TEMP/e8f2-old" --project "$RUNNER_TEMP/e8f2-old-project"
+      - name: Switch to exact new candidate source
+        run: |
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          df -h "$RUNNER_TEMP"
+      - name: New prefix - Initialize local source-built runtime
+        run: |
+          python3 -m scripts.e8d_provision init --root "$RUNNER_TEMP/e8f2-new"
+      - name: New prefix - Provision ngspice and PlatformIO
+        run: |
+          set -euo pipefail
+          for engine in ngspice platformio; do
+            python3 -m scripts.e8d_provision prepare --root "$RUNNER_TEMP/e8f2-new" --engine "$engine"
+            python3 -m scripts.e8d_provision build --root "$RUNNER_TEMP/e8f2-new" --engine "$engine" --allow-system-changes
+          done
+          rm -rf "$RUNNER_TEMP/e8f2-new/evidence/ngspice/build" "$RUNNER_TEMP/e8f2-new/upstream-ngspice" "$RUNNER_TEMP/e8f2-new/upstream-platformio"
+      - name: New prefix - Materialize verified CAD source trees
+        run: |
+          set -euo pipefail
+          for engine in kicad freecad; do
+            python3 -m scripts.e8d_provision prepare --root "$RUNNER_TEMP/e8f2-new" --engine "$engine"
+          done
+      - name: New prefix - Derive exact compiler cache keys
+        id: keys
+        run: |
+          set -euo pipefail
+          recipe="$(sha256sum scripts/e1_build.sh scripts/e1b_prepare.py | sha256sum | cut -d' ' -f1)"
+          image="$(printf '%s' "${ImageOS:-ubuntu26}-${ImageVersion:-unknown}" | sha256sum | cut -d' ' -f1)"
+          for engine in kicad freecad; do
+            tree="$(git rev-parse "HEAD:apps/$engine")"
+            echo "$engine=e2-ccache-v1-$engine-${{ runner.os }}-${{ runner.arch }}-$tree-$recipe-$image" >> "$GITHUB_OUTPUT"
+          done
+          echo "ESTUDIO_CCACHE_DIR=$RUNNER_TEMP/estudio-ccache" >> "$GITHUB_ENV"
+      - name: New prefix - Restore KiCad compiler cache
+        id: kicad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.kicad }}
+      - name: New prefix - Build install and smoke-test vendored KiCad
+        id: kicad-build
+        run: python3 -m scripts.e8d_provision build --root "$RUNNER_TEMP/e8f2-new" --engine kicad --allow-system-changes
+      - name: New prefix - Save KiCad compiler cache
+        if: steps.kicad-build.outcome == 'success' && steps.kicad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.kicad }}
+      - name: New prefix - Reclaim KiCad build intermediates only
+        run: |
+          set -euo pipefail
+          test -x "$RUNNER_TEMP/e8f2-new/evidence/build/install/bin/pcbnew"
+          rm -rf "$RUNNER_TEMP/e8f2-new/evidence/build/build" "$RUNNER_TEMP/estudio-ccache"
+          df -h "$RUNNER_TEMP"
+      - name: New prefix - Set up pinned FreeCAD Pixi environment
+        uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e
+        with:
+          pixi-version: v0.82.1
+          working-directory: ${{ runner.temp }}/e8f2-new/upstream-freecad
+          locked: true
+          cache: false
+      - name: New prefix - Restore FreeCAD compiler cache
+        id: freecad-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.freecad }}
+      - name: New prefix - Build install and smoke-test vendored FreeCAD
+        id: freecad-build
+        run: python3 -m scripts.e8d_provision build --root "$RUNNER_TEMP/e8f2-new" --engine freecad --allow-system-changes
+      - name: New prefix - Save FreeCAD compiler cache
+        if: steps.freecad-build.outcome == 'success' && steps.freecad-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/estudio-ccache
+          key: ${{ steps.keys.outputs.freecad }}
+      - name: New prefix - Install native X11 prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri python3-tk python3-xlib xdotool x11-utils
+      - name: New prefix - Reclaim compiler cache after successful native builds
+        run: rm -rf "$RUNNER_TEMP/estudio-ccache"
+      - name: New prefix - Install coordinator and qualify four-engine runtime
+        run: |
+          xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 -m scripts.e8d_provision finalize --root "$RUNNER_TEMP/e8f2-new" --project "$RUNNER_TEMP/e8f2-new-project"
+      - name: Exercise real two-prefix upgrade rollback and re-upgrade
+        run: |
+          set -euo pipefail
+          xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 -m scripts.e8f2_native_rollback --old "$RUNNER_TEMP/e8f2-old" --new "$RUNNER_TEMP/e8f2-new" --source "$RUNNER_TEMP/e8f2-old-project" --output "$RUNNER_TEMP/e8f2-proof" --old-commit "0cdcc842d186a4045ec86f5b2785075e15acd0e6330346004133860ebe1bf009" --new-commit "$GITHUB_SHA"
+      - name: Preserve private rollback evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: e8f2-native-rollback-evidence
+          path: |
+            ${{ runner.temp }}/e8f2-proof/upgrade-rollback.json
+            ${{ runner.temp }}/e8f2-old/runtime.json
+            ${{ runner.temp }}/e8f2-new/runtime.json
+            ${{ runner.temp }}/e8f2-old/qualification.json
+            ${{ runner.temp }}/e8f2-new/qualification.json
+          if-no-files-found: error
+          retention-days: 14
