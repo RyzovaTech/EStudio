@@ -180,13 +180,15 @@ jobs:
           test -x "$RUNNER_TEMP/e8f2-new/evidence/build/install/bin/pcbnew"
           rm -rf "$RUNNER_TEMP/e8f2-new/evidence/build/build" "$RUNNER_TEMP/estudio-ccache"
           df -h "$RUNNER_TEMP"
-      - name: New prefix - Set up pinned FreeCAD Pixi environment
-        uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e
-        with:
-          pixi-version: v0.82.1
-          working-directory: ${{ runner.temp }}/e8f2-new/upstream-freecad
-          locked: true
-          cache: false
+      - name: New prefix - Verify retained pinned Pixi and install separate locked environment
+        run: |
+          set -euo pipefail
+          python3 -c 'from pathlib import Path; from estudio import runtime; from scripts.e8d_provision import pixi_check; import os; root=Path(os.environ["RUNNER_TEMP"])/"e8f2-old"; old=runtime.verify_profile(root); assert runtime.sha(pixi_check())==old["pixi_sha256"], "Pixi identity changed"'
+          cd "$RUNNER_TEMP/e8f2-new/upstream-freecad"
+          sha256sum pixi.toml pixi.lock > "$RUNNER_TEMP/e8f2-new-pixi-inputs.sha256"
+          pixi install --locked
+          sha256sum --check "$RUNNER_TEMP/e8f2-new-pixi-inputs.sha256"
+          test -d .pixi/envs
       - name: New prefix - Restore FreeCAD compiler cache
         id: freecad-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -215,7 +217,7 @@ jobs:
         run: |
           set -euo pipefail
           xvfb-run -a -s "-screen 0 1440x1000x24" /usr/bin/python3 -m scripts.e8f2_native_rollback --old "$RUNNER_TEMP/e8f2-old" --new "$RUNNER_TEMP/e8f2-new" --source "$RUNNER_TEMP/e8f2-old-project" --output "$RUNNER_TEMP/e8f2-proof" --old-commit "0cdcc842d186a4045ec86f5b2785075e15acd0e6330346004133860ebe1bf009" --new-commit "$GITHUB_SHA"
-      - name: Preserve private rollback evidence
+      - name: Preserve diagnostic rollback evidence (no customer data)
         uses: actions/upload-artifact@v4
         with:
           name: e8f2-native-rollback-evidence
